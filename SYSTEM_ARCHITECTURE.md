@@ -1,117 +1,49 @@
-# FocusPulse: System Architecture & Native Windows Engine Specification
+# FocusPulse: System Architecture & Native Windows Engine
 
-## 1. Overview & Core Engineering Principles
+FocusPulse is an autonomous, privacy-first desktop focus HUD. All data stays local in `%LOCALAPPDATA%\FocusPulse\`; there is no telemetry, no cloud, and no accounts.
 
-**FocusPulse** is an autonomous, privacy-first desktop focus and productivity HUD for Windows. It operates with zero telemetry and stores all metrics locally in `%LOCALAPPDATA%\FocusPulse\`.
+## Engineering Principles
 
-FocusPulse is engineered around three foundational principles:
-1. **Zero-Overhead Native Execution**: Written in clean native C# utilizing direct Win32 API interop (`user32.dll`, `kernel32.dll`) without heavy web wrappers (Electron/Chromium). Memory footprint is under 18 MB RAM and CPU usage is near 0%.
-2. **24/7 Independent Tracking Thread**: Tracking is completely decoupled from the UI thread, ensuring continuous tracking even when occluded, minimized to the tray, or running behind full-screen applications.
-3. **Multi-Architecture Native Support**: Cross-compiled natively for **x64** (AMD64 / Intel 64-bit), **x86** (32-bit legacy), and **ARM64** (Snapdragon X Elite / Surface Pro ARM) Windows.
+1. **Zero-overhead native execution** — clean C# with direct Win32 interop (`user32.dll`, `kernel32.dll`). Under 30 MB RAM, near 0% CPU at idle.
+2. **24/7 independent tracking thread** — tracking is decoupled from the UI thread, so it keeps running when the window is hidden, minimized, or behind full-screen apps.
+3. **Multi-architecture native support** — `x64`, `x86`, and `ARM64`, built with `csc.exe` via `build.ps1` (see "Multi-Architecture Compilation" below). Window chrome uses DWM (`DwmSetWindowAttribute`) for dark-mode caption + native rounded corners; DWM backdrops are intentionally not used (conflict with WPF layered transparency).
 
----
-
-## 2. High-Level System Architecture
+## High-Level Data Flow
 
 ```
-┌────────────────────────────────────────────────────────┐
-│                   Desktop Applications                 │
-│      (Antigravity, VS Code, Browser Tabs, Slack, etc.) │
-└───────────────────────────┬────────────────────────────┘
-                            │ Foreground changes / Hardware inputs
-                            ▼
-┌────────────────────────────────────────────────────────┐
-│               Windows Subsystem Layer                  │
-│       user32.dll / kernel32.dll Win32 Interop          │
-└─────────────┬──────────────────────────┬───────────────┘
-              │                          │
-              │ GetForegroundWindow()    │ GetLastInputInfo()
-              ▼                          ▼
-   ┌─────────────────────────────────────────────────┐
-   │            FocusPulse Activity Engine           │
-   │      Dedicated 24/7 Background Worker Loop      │
-   │      - Win32 Process Image Resolution           │
-   │      - UWP Child Window Extraction              │
-   │      - Hardware Inactivity Detection            │
-   │      - Deep Work & Flow Score Algorithm         │
-   │      - Local Persistence (%LOCALAPPDATA%)       │
-   └──────────────────────┬──────────────────────────┘
-                          │ High-performance local state
-                          ▼
-   ┌─────────────────────────────────────────────────┐
-   │         FocusPulse Fluent Glassmorphic HUD      │
-   │      Linear / Raycast Style Desktop Widget      │
-   │  (Full Dashboard • Mini Island HUD • System Tray)│
-   └─────────────────────────────────────────────────┘
+Desktop apps
+  │ foreground changes / hardware input
+  ▼
+Win32 subsystem (user32/kernel32)
+  │ GetForegroundWindow()  │ GetLastInputInfo()
+  ▼                          ▼
+FocusPulse Activity Engine   ←  dedicated background worker
+  │ foreground app & PID resolution   │ idle detection
+  │ UWP child-PID extraction          │ flow score & Pomodoro
+  │ local persistence (%LOCALAPPDATA%)
+  ▼
+Glassmorphic HUD (Overview · Focus · Timeline · Reports · Settings · Mini Island · Tray)
 ```
 
----
+## Low-Level Win32 Mechanics (implemented in `src/NativeMethods.cs`, `src/ActivityEngine.cs`)
 
-## 3. Low-Level Win32 Subsystem Mechanics
+**Foreground identification** — `GetForegroundWindow()` returns the focused top-level window handle.
 
-### 3.1 Foreground Window Identification
-```c
-HWND hwnd = GetForegroundWindow();
-```
-* Queries the top-level focused window handle from the Windows shell.
+**Title & process image resolution** — `GetWindowThreadProcessId(hwnd, &pid)`, then `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, ...)` (`0x1000`) so non-elevated users can query elevated processes, then `QueryFullProcessImageNameW` to get the binary path. See `ActivityEngine.QueryProcessBinary`.
 
-### 3.2 Title & Process Image Resolution
-```c
-DWORD pid;
-GetWindowThreadProcessId(hwnd, &pid);
+**UWP child windows** — modern UWP apps run inside `ApplicationFrameHost.exe`. The engine enumerates child windows via `EnumChildWindows` to extract the real child PID (e.g. `CalculatorApp.exe`, `SystemSettings.exe`). See `ActivityEngine.FindUwpChildPid`.
 
-// Use PROCESS_QUERY_LIMITED_INFORMATION (0x1000) for unprivileged, safe access
-HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+**Hardware inactivity / away detection** — `GetLastInputInfo()` plus the tick count; idle if `idleMs >= 180,000` (3 min). The idle calculation is wrap-safe across the ~49.7-day `TickCount` rollover. See `ActivityEngine.Tick`.
 
-wchar_t pathBuffer[1024];
-DWORD size = 1024;
-QueryFullProcessImageNameW(hProc, 0, pathBuffer, &size);
-CloseHandle(hProc);
-```
-* **Security Resilience**: `PROCESS_QUERY_LIMITED_INFORMATION` (`0x1000`) allows non-elevated user processes to query the binary path of elevated administrative processes (e.g., Administrator Terminal) without throwing `ERROR_ACCESS_DENIED`.
+**Self-focus filtering** — when the foreground PID equals the engine's own PID (or the binary name contains FocusPulse/ActivityWatch/Widget), the engine keeps the current work session instead of hijacking it.
 
-### 3.3 Modern UWP Child Window Resolution (`ApplicationFrameHost.exe`)
-Modern Universal Windows Platform (UWP) apps—such as Windows Settings, Calculator, and Photos—are encapsulated inside `ApplicationFrameHost.exe`.
-FocusPulse enumerates child windows using `EnumChildWindows`:
-```csharp
-uint realChildPid = 0;
-NativeMethods.EnumChildWindows(parentHwnd, (childHwnd, lParam) => {
-    uint cPid = 0;
-    NativeMethods.GetWindowThreadProcessId(childHwnd, out cPid);
-    if (cPid != 0 && cPid != hostPid) {
-        realChildPid = cPid;
-        return false; // Stop enumeration
-    }
-    return true;
-}, IntPtr.Zero);
-```
-Resolving `realChildPid` retrieves the actual application binary (e.g. `CalculatorApp.exe` or `SystemSettings.exe`).
+**Persistence** — `day_metrics.json`, `tasks.json`, `history.json`, `history_details.json`, `pulse_config.json` in `%LOCALAPPDATA%\FocusPulse\`; written on each tick cadence and on window close. `history_details.json` powers the Reports dashboard and is additive to `history.json`.
 
-### 3.4 Hardware Inactivity & Away Detection
-FocusPulse measures user activity without recording keystrokes:
-```c
-LASTINPUTINFO lii;
-lii.cbSize = sizeof(LASTINPUTINFO);
-GetLastInputInfo(&lii);
+## Multi-Architecture Compilation
 
-DWORD idleMilliseconds = GetTickCount() - lii.dwTime;
-```
-* If `idleMilliseconds >= 180,000` (3 minutes): User state transitions to `Away`.
-* If `idleMilliseconds < 180,000`: User state transitions to `Active`.
+FocusPulse ships both toolchain paths for the same source:
 
-### 3.5 Self-Focus Filtering
-To ensure that interacting with the HUD (e.g. changing settings, checking stats, or launching a sprint) never hijacks your workflow:
-* The engine checks `pid == _myPid`.
-* When focused on the HUD, FocusPulse maintains the active session on your actual work application, preserving your active session duration.
+1. **`build.ps1` → `csc.exe` (primary, what releases ship).** Produces tiny (~180–200 KB), zero-dependency, self-explanatory executables without requiring users to install a .NET SDK. `x64`/`x86` use `/platform:x64|x86`; the `ARM64` binary is `anycpu` (legacy csc has no ARM64 target) and runs on ARM64 via the x86/AMD64 emulation layer.
+2. **`FocusPulse.csproj` (net10.0-windows, optional developer toolchain).** Same source via the .NET SDK — `UseWPF` + `UseWindowsForms`, `JavaScriptSerializerShim` backs the legacy serialization contract, IDE-debuggable, and CI-gated before binaries are produced.
 
----
-
-## 4. Multi-Architecture Native Compilation
-
-FocusPulse targets all Windows architectures using the native Microsoft C# Compiler (`csc.exe`):
-
-| Architecture Target | Flag | Execution Characteristic |
-|---|---|---|
-| **x64** | `/platform:x64` | Native 64-bit AMD64 binary for modern Intel/AMD PCs. |
-| **x86** | `/platform:x86` | 32-bit PE binary for legacy Windows installations. |
-| **ARM64** | `/platform:anycpu` | **Executes natively as 64-bit ARM64** on Windows on ARM (Qualcomm Snapdragon X Elite, Surface Pro) with zero emulation overhead. |
+Source files: `NativeMethods.cs` (P/Invoke), `ActivityEngine.cs` (tracking engine), `FocusPulseModels.cs` (data models), `FocusPulseStyles.cs` (theming), `MainWindow.cs` (UI), `App.cs` (entry + single-instance mutex), `SyncClient.cs` (optional local-only ActivityWatch probe — status indicator only, never replaces FocusPulse metrics).

@@ -5,6 +5,8 @@
 .DESCRIPTION
     Uses the native Windows C# compiler (csc.exe) to generate ultra-lightweight, 
     standalone executables without requiring Visual Studio or external package managers.
+    Note: the legacy csc.exe (C# 5) has no ARM64 target, so the "ARM64" output is
+    AnyCPU and runs on ARM64 via the Windows x86/x64 emulation layer.
 #>
 
 $ErrorActionPreference = "Stop"
@@ -31,6 +33,8 @@ if (-not (Test-Path $csc64)) {
 
 $sources = @(
     (Join-Path $srcDir "NativeMethods.cs"),
+    (Join-Path $srcDir "OpacitySlider.cs"),
+    (Join-Path $srcDir "RingGauge.cs"),
     (Join-Path $srcDir "FocusPulseModels.cs"),
     (Join-Path $srcDir "FocusPulseStyles.cs"),
     (Join-Path $srcDir "ActivityEngine.cs"),
@@ -47,6 +51,7 @@ $refs64 = @(
     "/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\WindowsBase.dll",
     "/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Xaml.dll",
     "/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Web.Extensions.dll",
+    "/r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Net.Http.dll",
     "/r:System.dll",
     "/r:System.Drawing.dll",
     "/r:System.Windows.Forms.dll"
@@ -58,6 +63,7 @@ $refs32 = @(
     "/r:C:\Windows\Microsoft.NET\Framework\v4.0.30319\WPF\WindowsBase.dll",
     "/r:C:\Windows\Microsoft.NET\Framework\v4.0.30319\System.Xaml.dll",
     "/r:C:\Windows\Microsoft.NET\Framework\v4.0.30319\System.Web.Extensions.dll",
+    "/r:C:\Windows\Microsoft.NET\Framework\v4.0.30319\System.Net.Http.dll",
     "/r:System.dll",
     "/r:System.Drawing.dll",
     "/r:System.Windows.Forms.dll"

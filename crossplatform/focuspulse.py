@@ -16,8 +16,46 @@ import threading
 from datetime import datetime
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import urllib.parse
+import ctypes
+try:
+    from ctypes import wintypes
+except ImportError:
+    wintypes = None  # Windows-only helper; only used on Windows.
 
 OS_TYPE = platform.system()  # 'Linux', 'Darwin', 'Windows'
+
+BROWSER_APPS = {
+    "google-chrome", "chrome", "firefox", "brave", "brave-browser",
+    "safari", "microsoft-edge", "msedge", "arc", "opera", "vivaldi",
+    "chromium",
+}
+
+_STUDY_KEYWORDS = [
+    "tutorial", "course", "lecture", "study", "learn", "how to", "guide",
+    "explained", "walkthrough", "documentation", "docs", "coding",
+    "programming", "developer", "conference", "paper", "research",
+    "academic", "deep learning", "machine learning", "algorithm", "math",
+    "science", "physics", "history", "university", "stanford", "harvard",
+    "khan academy", "crash course", "analysis", "benchmark", "leetcode",
+    "interview",
+]
+# Whole-word only: substring "ai" matches "gmail/said", "mit" matches "submit".
+_STUDY_WORDS = {"ai", "mit", "exam", "prep", "class"}
+
+def _contains_word(text, word):
+    start = 0
+    while True:
+        idx = text.find(word, start)
+        if idx < 0:
+            return False
+        left_ok = idx == 0 or not text[idx - 1].isalnum()
+        end = idx + len(word)
+        right_ok = end >= len(text) or not text[end].isalnum()
+        if left_ok and right_ok:
+            return True
+        start = end
+        if start >= len(text):
+            return False
 
 def get_config_dir():
     if OS_TYPE == "Darwin":
@@ -34,8 +72,10 @@ CONFIG_FILE = os.path.join(CONFIG_DIR, "pulse_config.json")
 METRICS_FILE = os.path.join(CONFIG_DIR, "day_metrics.json")
 TASKS_FILE = os.path.join(CONFIG_DIR, "tasks.json")
 HISTORY_FILE = os.path.join(CONFIG_DIR, "history.json")
+HISTORY_DETAILS_FILE = os.path.join(CONFIG_DIR, "history_details.json")
 
-# Default Categories
+# Default Categories. "Engineering"/"Office" count as Focus Work; matches the
+# Windows spec where Slack/Teams/Discord/Zoom/Explorer are General.
 CATEGORIES = {
     # Engineering & Coding
     "code": "Engineering", "vscode": "Engineering", "antigravity": "Engineering",
@@ -44,14 +84,17 @@ CATEGORIES = {
     "zsh": "Engineering", "gnome-terminal": "Engineering", "alacritty": "Engineering",
     "kitty": "Engineering", "neovim": "Engineering", "vim": "Engineering",
     "postman": "Engineering", "docker": "Engineering", "sublime_text": "Engineering",
-    # Browsing
+    # Browsing (tab content refines this in classify_app)
     "google-chrome": "Browsing", "chrome": "Browsing", "firefox": "Browsing",
     "brave": "Browsing", "brave-browser": "Browsing", "safari": "Browsing",
     "microsoft-edge": "Browsing", "msedge": "Browsing", "arc": "Browsing", "opera": "Browsing",
-    # Office & Productivity
-    "notion": "Office", "obsidian": "Office", "slack": "Office", "teams": "Office",
-    "zoom": "Office", "discord": "Office", "figma": "Office", "libreoffice": "Office",
+    # Office & Productivity (Focus Work)
+    "notion": "Office", "obsidian": "Office", "figma": "Office", "libreoffice": "Office",
     "pages": "Office", "numbers": "Office", "keynote": "Office", "mail": "Office",
+    "excel": "Office", "winword": "Office",
+    # General communication / system (not Focus Work)
+    "slack": "General", "teams": "General", "zoom": "General", "discord": "General",
+    "explorer": "General", "calculator": "General", "whatsapp": "General",
     # System
     "finder": "System", "nautilus": "System", "dolphin": "System", "thunar": "System",
     "systemsettings": "System", "activity monitor": "System", "htop": "System",
@@ -64,6 +107,19 @@ def classify_app(app_name, title=""):
     app_lower = app_name.lower().replace(".exe", "").strip()
     title_lower = title.lower().strip()
 
+    # Browsers are classified by tab content first, so GitHub/Stack Overflow/
+    # ChatGPT tabs count as focus even though the binary is just "chrome".
+    if app_lower in BROWSER_APPS:
+        if any(k in title_lower for k in ["youtube", "twitch", "reddit", "twitter", "tiktok", "instagram"]):
+            return "Distraction"
+        if any(k in title_lower for k in ["github", "stackoverflow", "gitlab", "pull request", "chatgpt", "claude", "gemini", "docs.google.com", "jira", "confluence"]):
+            return "Engineering"
+        if any(k in title_lower for k in _STUDY_KEYWORDS):
+            return "Engineering"
+        if any(_contains_word(title_lower, w) for w in _STUDY_WORDS):
+            return "Engineering"
+        return "Browsing"
+
     if app_lower in CATEGORIES:
         return CATEGORIES[app_lower]
 
@@ -71,9 +127,10 @@ def classify_app(app_name, title=""):
         if key in app_lower:
             return cat
 
-    study_keywords = ["tutorial", "course", "lecture", "study", "learn", "how to", "guide", "explained", "walkthrough", "documentation", "docs", "coding", "programming", "developer", "conference", "paper", "research", "academic", "deep learning", "machine learning", "ai", "algorithm", "math", "science", "physics", "history", "university", "mit", "stanford", "harvard", "khan academy", "crash course", "analysis", "benchmark", "leetcode", "interview"]
-    if any(k in title_lower for k in study_keywords):
-        return "Focus"
+    if any(k in title_lower for k in _STUDY_KEYWORDS):
+        return "Engineering"
+    if any(_contains_word(title_lower, w) for w in _STUDY_WORDS):
+        return "Engineering"
     if any(k in title_lower for k in ["github", "stackoverflow", "gitlab", "pull request", "terminal", "debugger", "chatgpt", "claude", "gemini"]):
         return "Engineering"
     if any(k in title_lower for k in ["youtube", "twitch", "reddit", "twitter", "tiktok", "instagram"]):
@@ -83,6 +140,21 @@ def classify_app(app_name, title=""):
 
     return "General"
 
+def _coerce_hourly(value):
+    try:
+        arr = list(value) if isinstance(value, (list, tuple)) else []
+    except Exception:
+        arr = []
+    out = []
+    for x in arr[:24]:
+        try:
+            out.append(float(x))
+        except Exception:
+            out.append(0)
+    while len(out) < 24:
+        out.append(0)
+    return out
+
 def send_notification(title, message):
     try:
         if OS_TYPE == "Darwin":
@@ -90,12 +162,33 @@ def send_notification(title, message):
             subprocess.run(["osascript", "-e", cmd], capture_output=True, check=False)
         elif OS_TYPE == "Linux":
             subprocess.run(["notify-send", title, message], capture_output=True, check=False)
+        elif OS_TYPE == "Windows":
+            try:
+                # WinRT toast needs a Start Menu shortcut AppId and often fails in
+                # Windows PowerShell; use a short-lived WinForms balloon instead.
+                def _ps(s):
+                    return str(s).replace("'", "''")
+                ps = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "$ni = New-Object System.Windows.Forms.NotifyIcon; "
+                    "$ni.Icon = [System.Drawing.SystemIcons]::Application; "
+                    "$ni.Visible = $true; "
+                    "$ni.ShowBalloonTip(5000, '{0}', '{1}', 'Info'); "
+                    "Start-Sleep -Seconds 6; $ni.Dispose();"
+                ).format(_ps(title), _ps(message))
+                subprocess.Popen(
+                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+                    close_fds=True,
+                )
+            except Exception:
+                pass
     except Exception:
         pass
 
 class ActivityEngine:
     def __init__(self):
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.active_app = "Desktop"
         self.active_title = "FocusPulse Companion"
         self.active_category = "General"
@@ -129,10 +222,12 @@ class ActivityEngine:
 
         self.tasks = []
         self.daily_history = {}
+        self.daily_details = {}
 
         self.load_metrics()
         self.load_tasks()
         self.load_history()
+        self.load_details()
 
     def load_tasks(self):
         if os.path.exists(TASKS_FILE):
@@ -203,6 +298,99 @@ class ActivityEngine:
             except Exception:
                 pass
 
+    def load_details(self):
+        if os.path.exists(HISTORY_DETAILS_FILE):
+            try:
+                with open(HISTORY_DETAILS_FILE, "r", encoding="utf-8") as f:
+                    self.daily_details = json.load(f) or {}
+            except Exception:
+                pass
+        # Synthesize missing details from legacy focus-only history.
+        for date_key, focus_sec in (self.daily_history or {}).items():
+            if date_key not in self.daily_details:
+                self.daily_details[date_key] = {
+                    "Date": date_key,
+                    "TotalActiveSeconds": 0,
+                    "FocusWorkSeconds": focus_sec, "GeneralSeconds": 0,
+                    "DistractionSeconds": 0, "WindowSwitches": 0,
+                }
+
+    def _day_record(self, date_key, is_today):
+        if is_today:
+            return {
+                "Date": date_key,
+                "TotalActiveSeconds": self.total_active_seconds,
+                "FocusWorkSeconds": self.focus_work_seconds,
+                "GeneralSeconds": self.general_seconds,
+                "DistractionSeconds": self.distraction_seconds,
+                "WindowSwitches": self.window_switches,
+            }
+        rec = (self.daily_details or {}).get(date_key)
+        if isinstance(rec, dict):
+            return {
+                "Date": date_key,
+                "TotalActiveSeconds": rec.get("TotalActiveSeconds", 0),
+                "FocusWorkSeconds": rec.get("FocusWorkSeconds", self.daily_history.get(date_key, 0)),
+                "GeneralSeconds": rec.get("GeneralSeconds", 0),
+                "DistractionSeconds": rec.get("DistractionSeconds", 0),
+                "WindowSwitches": rec.get("WindowSwitches", 0),
+            }
+        return {"Date": date_key, "TotalActiveSeconds": 0, "FocusWorkSeconds": self.daily_history.get(date_key, 0), "GeneralSeconds": 0, "DistractionSeconds": 0, "WindowSwitches": 0}
+
+    def get_dashboard(self, days=7, goal_hours=4.0):
+        from datetime import timedelta
+        days = 30 if int(days) == 30 else 7
+        today = datetime.now()
+        goal_seconds = max(0.1, float(goal_hours or 4.0)) * 3600
+        records = []
+        total_active = total_focus = total_general = total_distraction = 0
+        days_active = days_goal = 0
+        best_date, best_focus = None, -1
+        total_switches = 0
+        for i in range(days - 1, -1, -1):
+            d = (today - timedelta(days=i)).strftime("%Y-%m-%d")
+            rec = self._day_record(d, i == 0)
+            records.append({"date": d, "day": (today - timedelta(days=i)).strftime("%a"),
+                            "total_active": rec["TotalActiveSeconds"], "focus": rec["FocusWorkSeconds"],
+                            "general": rec["GeneralSeconds"], "distraction": rec["DistractionSeconds"],
+                            "switches": rec["WindowSwitches"]})
+            total_active += rec["TotalActiveSeconds"]
+            total_focus += rec["FocusWorkSeconds"]
+            total_general += rec["GeneralSeconds"]
+            total_distraction += rec["DistractionSeconds"]
+            total_switches += rec["WindowSwitches"]
+            if rec["TotalActiveSeconds"] > 0:
+                days_active += 1
+            if rec["FocusWorkSeconds"] >= goal_seconds:
+                days_goal += 1
+            if rec["FocusWorkSeconds"] > best_focus:
+                best_focus = rec["FocusWorkSeconds"]
+                best_date = d
+        if total_active >= 45:
+            score = (total_focus / max(1, total_active)) * 100.0
+            per_hour = total_switches / max(0.2, total_active / 3600.0)
+            if per_hour > 80:
+                score -= min(25, (per_hour - 80) * 0.4)
+            if total_distraction > 0:
+                score -= (total_distraction / max(1, total_active)) * 30.0
+            period_score = int(round(max(0, min(100, score))))
+        else:
+            period_score = 100
+        return {
+            "period_start": (today - timedelta(days=days - 1)).strftime("%Y-%m-%d"),
+            "period_end": today.strftime("%Y-%m-%d"),
+            "period_label": "Last 7 days" if days == 7 else "Last 30 days",
+            "total_active": total_active, "total_focus": total_focus,
+            "total_general": total_general, "total_distraction": total_distraction,
+            "avg_focus_per_day": round(total_focus / days, 1),
+            "avg_active_per_day": round(total_active / days, 1),
+            "best_day_date": best_date, "best_day_focus": max(0, best_focus),
+            "days_with_activity": days_active, "days_goal_met": days_goal,
+            "period_score": period_score,
+            "period_focus_ratio": round((total_focus / total_active * 100) if total_active else 0, 1),
+            "days": records,
+        }
+
     def get_weekly_metrics(self):
         from datetime import timedelta
         today = datetime.now()
@@ -250,7 +438,7 @@ class ActivityEngine:
             if task_id:
                 self.linked_task_id = task_id
                 self.linked_task_title = task_title
-        send_notification("🎯 Focus Session Started", f"{work_mins}-minute focus sprint initiated.")
+        send_notification("◎ Focus Session Started", f"{work_mins}-minute focus sprint initiated.")
 
     def toggle_pomodoro_pause(self):
         with self.lock:
@@ -295,9 +483,9 @@ class ActivityEngine:
                         self.general_seconds = data.get("GeneralSeconds", 0)
                         self.distraction_seconds = data.get("DistractionSeconds", 0)
                         self.window_switches = data.get("WindowSwitches", 0)
-                        self.app_durations = data.get("AppDurations", {})
-                        self.hourly_active = data.get("HourlyActiveSeconds", [0]*24)
-                        self.hourly_focus = data.get("HourlyFocusSeconds", [0]*24)
+                        self.app_durations = data.get("AppDurations", {}) or {}
+                        self.hourly_active = _coerce_hourly(data.get("HourlyActiveSeconds"))
+                        self.hourly_focus = _coerce_hourly(data.get("HourlyFocusSeconds"))
             except Exception:
                 pass
 
@@ -322,6 +510,9 @@ class ActivityEngine:
                 self.daily_history[today_str] = self.focus_work_seconds
                 with open(HISTORY_FILE, "w", encoding="utf-8") as f:
                     json.dump(self.daily_history, f, indent=2)
+                self.daily_details[today_str] = self._day_record(today_str, True)
+                with open(HISTORY_DETAILS_FILE, "w", encoding="utf-8") as f:
+                    json.dump(self.daily_details, f, indent=2)
             except Exception:
                 pass
 
@@ -394,6 +585,40 @@ class ActivityEngine:
             # Fallback
             return "Linux Desktop", "Active Session"
 
+        elif OS_TYPE == "Windows":
+            try:
+                if wintypes is None or not hasattr(ctypes, "windll"):
+                    return "FocusPulse", "Active"
+                user32 = ctypes.windll.user32
+                kernel32 = ctypes.windll.kernel32
+                PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+                hwnd = user32.GetForegroundWindow()
+                if not hwnd:
+                    return "Desktop", "Active"
+
+                pid = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+
+                # Ignore our own process so the companion never tracks itself.
+                if pid.value and pid.value != os.getpid():
+                    hproc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+                    app_name = "Unknown"
+                    if hproc:
+                        try:
+                            buf = ctypes.create_unicode_buffer(1024)
+                            size = ctypes.c_ulong(ctypes.sizeof(buf))
+                            if kernel32.QueryFullProcessImageNameW(hproc, 0, buf, ctypes.byref(size)):
+                                app_name = os.path.basename(buf.value)
+                        finally:
+                            kernel32.CloseHandle(hproc)
+
+                    title_buf = ctypes.create_unicode_buffer(512)
+                    user32.GetWindowTextW(hwnd, title_buf, 512)
+                    return app_name, title_buf.value
+            except Exception:
+                pass
+
         return "FocusPulse", "Active"
 
     def tick(self):
@@ -431,26 +656,26 @@ class ActivityEngine:
                     if self.pomodoro_mode == "Focus":
                         if self.linked_task_id:
                             self.increment_task_pomo(self.linked_task_id)
-                        send_notification("🏆 Focus Session Complete!", "Awesome! Take a well-deserved break.")
+                        send_notification("◆ Focus Session Complete!", "Awesome! Take a well-deserved break.")
                         if self.pomodoro_current_cycle >= self.pomodoro_target_cycles:
                             self.pomodoro_mode = "LongBreak"
                             self.sprint_total_seconds = self.pomodoro_long_break_mins * 60
                             self.sprint_remaining_seconds = self.sprint_total_seconds
-                            self.sprint_type = f"🌿 Long Break ({self.pomodoro_long_break_mins}m)"
+                            self.sprint_type = f"○ Long Break ({self.pomodoro_long_break_mins}m)"
                         else:
                             self.pomodoro_mode = "ShortBreak"
                             self.sprint_total_seconds = self.pomodoro_break_mins * 60
                             self.sprint_remaining_seconds = self.sprint_total_seconds
-                            self.sprint_type = f"☕ Short Break ({self.pomodoro_break_mins}m)"
+                            self.sprint_type = f"○ Short Break ({self.pomodoro_break_mins}m)"
                     elif self.pomodoro_mode == "ShortBreak":
-                        send_notification("☕ Break Finished", "Ready for your next deep focus cycle!")
+                        send_notification("○ Break Finished", "Ready for your next deep focus cycle!")
                         self.pomodoro_current_cycle += 1
                         self.pomodoro_mode = "Focus"
                         self.sprint_total_seconds = self.pomodoro_work_mins * 60
                         self.sprint_remaining_seconds = self.sprint_total_seconds
                         self.sprint_type = f"{self.pomodoro_work_mins}m Deep Work"
                     elif self.pomodoro_mode == "LongBreak":
-                        send_notification("🌿 Long Break Finished", "Cycle completed! Starting fresh cycle.")
+                        send_notification("○ Long Break Finished", "Cycle completed! Starting fresh cycle.")
                         self.pomodoro_current_cycle = 1
                         self.pomodoro_mode = "Focus"
                         self.sprint_total_seconds = self.pomodoro_work_mins * 60
@@ -459,7 +684,7 @@ class ActivityEngine:
                     else:
                         self.sprint_active = False
                 elif cat == "Distraction" and self.sprint_remaining_seconds % 30 == 0:
-                    send_notification("🛡️ FocusPulse Shield Alert", f"Distraction detected ({app}) during active focus session!")
+                    send_notification("FocusPulse Shield Alert", f"Distraction detected ({app}) during active focus session!")
 
     def start_sprint(self, minutes):
         self.start_pomodoro(work_mins=minutes)
@@ -469,12 +694,25 @@ class ActivityEngine:
 
     def get_snapshot(self):
         with self.lock:
-            tot = max(1, self.total_active_seconds)
-            focus_pct = int((self.focus_work_seconds / tot) * 100)
-            score = min(100, max(0, int(focus_pct - (self.window_switches / max(1, tot / 3600)) * 2)))
+            tot = max(0, self.total_active_seconds)
+            total_base = max(1, tot)
+            # Mirror the Windows CalculateFocusScore: <45s -> 100, penalize
+            # fragmentation only above 80 switches/hr, plus distraction share.
+            if tot < 45:
+                score = 100
+            else:
+                ratio = self.focus_work_seconds / total_base
+                score_val = ratio * 100.0
+                active_hours = max(0.2, tot / 3600.0)
+                switches_per_hour = self.window_switches / active_hours
+                if switches_per_hour > 80:
+                    score_val -= min(25, (switches_per_hour - 80) * 0.4)
+                if self.distraction_seconds > 0:
+                    score_val -= (self.distraction_seconds / total_base) * 30.0
+                score = int(round(max(0, min(100, score_val))))
 
             sorted_apps = sorted(
-                [{"name": k, "duration": v, "category": classify_app(k), "percent": round((v / tot) * 100, 1)}
+                [{"name": k, "duration": v, "category": classify_app(k), "percent": round((v / total_base) * 100, 1)}
                  for k, v in self.app_durations.items()],
                 key=lambda x: x["duration"],
                 reverse=True
@@ -536,47 +774,52 @@ HTML_DASHBOARD = """<!DOCTYPE html>
   <title>FocusPulse Companion</title>
   <style>
     :root {
-      --canvas: #0A0E17;
-      --card: #121927;
-      --card-hover: #1A2336;
-      --elevated: #222E45;
-      --border: #25334C;
+      --canvas: #070B14;
+      --shell: radial-gradient(circle at 20% 0%, #101F3A 0%, #070B14 55%);
+      --card: #10182A;
+      --card-hover: #172238;
+      --elevated: #1B2740;
+      --border: #2C3A59;
       --text-pri: #F8FAFC;
-      --text-sec: #94A3B8;
-      --text-mut: #64748B;
-      --accent: #0A84FF;
-      --focus: #30D158;
-      --distract: #FF453A;
-      --amber: #FBBF24;
+      --text-sec: #A3B2C8;
+      --text-mut: #6E7E96;
+      --accent: #4079C7;
+      --focus: #4FB37E;
+      --distract: #E0705F;
+      --amber: #C9A24A;
     }
     body.light {
-      --canvas: #F8FAFC;
+      --canvas: #F5F8FC;
+      --shell: radial-gradient(circle at 20% 0%, #FFFFFF 0%, #F5F8FC 55%);
       --card: #FFFFFF;
-      --card-hover: #F1F5F9;
-      --elevated: #E2E8F0;
-      --border: #E2E8F0;
-      --text-pri: #0F172A;
-      --text-sec: #475569;
-      --text-mut: #94A3B8;
-      --focus: #047857;
-      --distract: #BE123C;
-      --amber: #B45309;
+      --card-hover: #F0F4FA;
+      --elevated: #E8EDF5;
+      --border: #DCE5EF;
+      --text-pri: #0B1220;
+      --text-sec: #3F4D63;
+      --text-mut: #7D8CA3;
+      --focus: #2F7D5B;
+      --distract: #B4463B;
+      --amber: #96690F;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", sans-serif; }
-    body { background: var(--canvas); color: var(--text-pri); min-height: 100vh; display: flex; justify-content: center; padding: 24px 16px; transition: all 0.2s ease; }
-    .widget-shell { width: 100%; max-width: 440px; background: var(--canvas); border: 1px solid var(--border); border-radius: 20px; box-shadow: 0 16px 40px rgba(0,0,0,0.3); padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+    body { background: var(--shell); color: var(--text-pri); min-height: 100vh; display: flex; justify-content: center; padding: 24px 16px; transition: all 0.2s ease; }
+    .widget-shell { width: 100%; max-width: 440px; background: var(--shell); border: 1px solid var(--border); border-radius: 22px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06); padding: 18px; display: flex; flex-direction: column; gap: 14px; }
     .header { display: flex; justify-content: space-between; align-items: center; }
     .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; }
     .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--focus); box-shadow: 0 0 10px var(--focus); }
     .status-badge { font-size: 10px; font-weight: 700; text-transform: uppercase; background: rgba(16,185,129,0.15); color: var(--focus); padding: 3px 8px; border-radius: 12px; border: 1px solid rgba(16,185,129,0.3); }
     
-    .nav { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--card); padding: 3px; border-radius: 10px; border: 1px solid var(--border); }
-    .nav button { background: none; border: none; color: var(--text-sec); font-size: 11px; font-weight: 600; padding: 7px 0; border-radius: 7px; cursor: pointer; transition: 0.15s; }
+    .nav { display: grid; grid-template-columns: repeat(5, 1fr); background: var(--card); padding: 3px; border-radius: 10px; border: 1px solid var(--border); }
+    .nav button { background: none; border: none; color: var(--text-sec); font-size: 10px; font-weight: 600; padding: 7px 0; border-radius: 7px; cursor: pointer; transition: 0.15s; }
     .nav button.active { background: var(--elevated); color: var(--text-pri); font-weight: 700; border: 1px solid var(--border); }
+    .dash-bars { display: grid; gap: 4px; align-items: end; height: 78px; padding-top: 4px; }
+    .dash-days { display: flex; flex-direction: column; gap: 5px; max-height: 260px; overflow-y: auto; padding-right: 4px; }
+    .dash-day { display: flex; justify-content: space-between; align-items: center; font-size: 10px; padding: 6px 8px; border-radius: 8px; background: var(--elevated); border: 1px solid var(--border); }
     
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 8px; transition: 0.15s; }
-    .card:hover { border-color: var(--accent); }
-    .hero-title { font-size: 16px; font-weight: 700; }
+    .card { background: linear-gradient(145deg, var(--card) 0%, var(--card) 100%); border: 1px solid var(--border); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 8px; transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease; box-shadow: inset 0 1px 0 rgba(255,255,255,0.04); }
+    .card:hover { border-color: var(--accent); transform: translateY(-1px); box-shadow: inset 0 1px 0 rgba(255,255,255,0.05), 0 10px 24px rgba(0,0,0,0.18); }
+    .hero-title { font-size: 17px; font-weight: 750; letter-spacing: -0.02em; }
     .hero-sub { font-size: 11px; color: var(--text-sec); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .session-timer { font-size: 13px; font-weight: 700; color: var(--accent); }
     
@@ -632,6 +875,7 @@ HTML_DASHBOARD = """<!DOCTYPE html>
       <button class="active" onclick="setTab('overview')">Overview</button>
       <button onclick="setTab('focus')">Focus</button>
       <button onclick="setTab('timeline')">Timeline</button>
+      <button onclick="setTab('reports')">Reports</button>
       <button onclick="setTab('settings')">Settings</button>
     </div>
 
@@ -689,7 +933,7 @@ HTML_DASHBOARD = """<!DOCTYPE html>
       <!-- Hero Pomodoro Work / Break Interval Engine -->
       <div class="card" style="text-align: center; padding: 18px;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-          <div class="status-badge" id="pomoModeBadge" style="font-size: 10px; font-weight: 800;">🎯 READY TO FOCUS</div>
+          <div class="status-badge" id="pomoModeBadge" style="font-size: 10px; font-weight: 800;">◎ READY TO FOCUS</div>
           <div style="display: flex; align-items: center; gap: 6px;">
             <div id="pomoCycleDots" style="display: flex; gap: 4px;"></div>
             <span id="pomoCycleLabel" style="font-size: 10px; color: var(--text-mut); font-weight: 600;">Cycle 1 of 4</span>
@@ -700,7 +944,7 @@ HTML_DASHBOARD = """<!DOCTYPE html>
 
         <!-- Linked Focus Target Banner -->
         <div id="pomoTargetBanner" style="font-size: 11px; font-weight: 600; color: var(--text-mut); background: var(--elevated); padding: 5px 10px; border-radius: 6px; margin: 4px 0 8px 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;">
-          🎯 No task target linked • Click 🎯 on any priority below
+          ◎ No task target linked • Click ◎ on any priority below
         </div>
 
         <div style="height: 5px; background: var(--elevated); border-radius: 3px; overflow: hidden; margin-bottom: 12px;">
@@ -734,7 +978,7 @@ HTML_DASHBOARD = """<!DOCTYPE html>
         <!-- Quick Add Task Bar -->
         <div style="display: flex; gap: 6px; margin-bottom: 8px;">
           <input type="text" id="newTaskInput" placeholder="Add a focus task..." style="flex: 1; background: var(--elevated); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; color: var(--text-pri); font-size: 11px; outline: none;" onkeydown="if(event.key==='Enter') submitTask()">
-          <button id="taskPriorityToggle" style="background: var(--elevated); border: 1px solid var(--border); color: var(--amber); border-radius: 6px; padding: 6px 10px; font-size: 10px; font-weight: 700; cursor: pointer;" onclick="cyclePriority()">🟡 Med</button>
+          <button id="taskPriorityToggle" style="background: var(--elevated); border: 1px solid var(--border); color: var(--amber); border-radius: 6px; padding: 6px 10px; font-size: 10px; font-weight: 700; cursor: pointer;" onclick="cyclePriority()">◆ Med</button>
           <button style="background: var(--accent); border: none; color: #fff; border-radius: 6px; padding: 6px 12px; font-size: 11px; font-weight: 700; cursor: pointer;" onclick="submitTask()">+ Add</button>
         </div>
 
@@ -759,7 +1003,7 @@ HTML_DASHBOARD = """<!DOCTYPE html>
       <div class="card">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
           <span style="font-size: 11px; font-weight: 800; color: var(--text-mut);">WEEKLY CONSISTENCY & STREAK</span>
-          <div class="status-badge" id="streakBadge" style="background: rgba(245,158,11,0.15); color: var(--amber); border-color: rgba(245,158,11,0.3); font-size: 10px;">🔥 1 DAY STREAK</div>
+          <div class="status-badge" id="streakBadge" style="background: rgba(245,158,11,0.15); color: var(--amber); border-color: rgba(245,158,11,0.3); font-size: 10px;">◆ 1 DAY STREAK</div>
         </div>
         <div id="weeklyBarsGrid" style="display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; align-items: end; height: 75px; padding-top: 6px;"></div>
       </div>
@@ -771,49 +1015,115 @@ HTML_DASHBOARD = """<!DOCTYPE html>
       </div>
     </div>
 
+    <!-- REPORTS TAB -->
+    <div id="tabReports" style="display: none; flex-direction: column; gap: 10px;">
+      <div class="card">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <span style="font-size: 11px; font-weight: 800; color: var(--text-mut);">WEEKLY / MONTHLY DASHBOARD</span>
+          <span id="dashboardPeriodLabel" style="font-size: 10px; font-weight: 600; color: var(--text-sec);">Last 7 days</span>
+        </div>
+        <div class="mode-toggle" style="margin-top: 4px;">
+          <div class="mode-btn active" id="dashWeeklyBtn" onclick="setDashboardDays(7)">▤ Weekly</div>
+          <div class="mode-btn" id="dashMonthlyBtn" onclick="setDashboardDays(30)">▦ Monthly</div>
+        </div>
+      </div>
+
+      <div class="metrics-row">
+        <div class="metric-box">
+          <div class="metric-val" id="dashboardTotal">0m</div>
+          <div class="metric-lbl">Total Active</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-val" id="dashboardFocus" style="color: var(--focus);">0m</div>
+          <div class="metric-lbl">Total Focus</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-val" id="dashboardScore" style="color: var(--amber);">0%</div>
+          <div class="metric-lbl">Score</div>
+        </div>
+      </div>
+
+      <div class="metrics-row">
+        <div class="metric-box">
+          <div class="metric-val" id="dashboardAvg">0m</div>
+          <div class="metric-lbl">Avg Focus/Day</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-val" id="dashboardBest">0m</div>
+          <div class="metric-lbl">Best Day</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-val" id="dashboardGoal">0</div>
+          <div class="metric-lbl">Goal Days</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="font-size: 11px; font-weight: 700; color: var(--text-mut);">FOCUS HOURS PER DAY</div>
+        <div id="dashboardBars" class="dash-bars"></div>
+      </div>
+
+      <div class="card">
+        <div style="font-size: 11px; font-weight: 700; color: var(--text-mut);">DAY BY DAY</div>
+        <div id="dashboardDays" class="dash-days"></div>
+      </div>
+    </div>
+
     <!-- SETTINGS TAB -->
     <div id="tabSettings" style="display: none; flex-direction: column; gap: 12px;">
       <div class="card">
         <div style="font-size: 11px; font-weight: 700; color: var(--text-mut);">APPEARANCE MODE</div>
         <div class="mode-toggle">
-          <div class="mode-btn" id="btnLight" onclick="setMode(false)">☀️ Light Mode</div>
-          <div class="mode-btn active" id="btnDark" onclick="setMode(true)">🌙 Dark Mode</div>
+          <div class="mode-btn" id="btnLight" onclick="setMode(false)">○ Light Mode</div>
+          <div class="mode-btn active" id="btnDark" onclick="setMode(true)">◐ Dark Mode</div>
         </div>
       </div>
 
       <div class="card">
         <div style="font-size: 11px; font-weight: 700; color: var(--text-mut); margin-bottom: 4px;">ACCENT COLOR PALETTES</div>
         <div class="palettes-grid">
-          <div class="palette-btn active" id="pal-Sapphire" onclick="setPalette('Sapphire', '#0A84FF')">
-            <div class="swatch" style="background: #0A84FF;"></div>
-            <div style="font-size: 11px; font-weight: 600;">Sapphire</div>
+          <div class="palette-btn active" id="pal-Sapphire" onclick="setPalette('Sapphire', '#4079C7')">
+            <div class="swatch" style="background: #4079C7;"></div>
+            <div style="font-size: 11px; font-weight: 600;">Calm Azure</div>
           </div>
-          <div class="palette-btn" id="pal-Violet" onclick="setPalette('Violet', '#A855F7')">
-            <div class="swatch" style="background: #A855F7;"></div>
-            <div style="font-size: 11px; font-weight: 600;">Tokyo Violet</div>
+          <div class="palette-btn" id="pal-Violet" onclick="setPalette('Violet', '#7C6BC4')">
+            <div class="swatch" style="background: #7C6BC4;"></div>
+            <div style="font-size: 11px; font-weight: 600;">Soft Iris</div>
           </div>
-          <div class="palette-btn" id="pal-Emerald" onclick="setPalette('Emerald', '#10B981')">
-            <div class="swatch" style="background: #10B981;"></div>
-            <div style="font-size: 11px; font-weight: 600;">Pixel Emerald</div>
+          <div class="palette-btn" id="pal-Emerald" onclick="setPalette('Emerald', '#3E8E6E')">
+            <div class="swatch" style="background: #3E8E6E;"></div>
+            <div style="font-size: 11px; font-weight: 600;">Moss</div>
           </div>
-          <div class="palette-btn" id="pal-Tangerine" onclick="setPalette('Tangerine', '#F97316')">
-            <div class="swatch" style="background: #F97316;"></div>
-            <div style="font-size: 11px; font-weight: 600;">Tangerine</div>
+          <div class="palette-btn" id="pal-Tangerine" onclick="setPalette('Tangerine', '#C2703F')">
+            <div class="swatch" style="background: #C2703F;"></div>
+            <div style="font-size: 11px; font-weight: 600;">Amber Clay</div>
           </div>
-          <div class="palette-btn" id="pal-Rose" onclick="setPalette('Rose', '#F43F5E')">
-            <div class="swatch" style="background: #F43F5E;"></div>
-            <div style="font-size: 11px; font-weight: 600;">Rose Quartz</div>
+          <div class="palette-btn" id="pal-Rose" onclick="setPalette('Rose', '#B9546B')">
+            <div class="swatch" style="background: #B9546B;"></div>
+            <div style="font-size: 11px; font-weight: 600;">Dusty Rose</div>
           </div>
-          <div class="palette-btn" id="pal-Minimal" onclick="setPalette('Minimal', '#64748B')">
-            <div class="swatch" style="background: #64748B;"></div>
-            <div style="font-size: 11px; font-weight: 600;">Studio Slate</div>
+          <div class="palette-btn" id="pal-Minimal" onclick="setPalette('Minimal', '#5A6473')">
+            <div class="swatch" style="background: #5A6473;"></div>
+            <div style="font-size: 11px; font-weight: 600;">Graphite</div>
+          </div>
+          <div class="palette-btn" id="pal-NovaPop" onclick="setPalette('NovaPop', '#C2557F')">
+            <div class="swatch" style="background: #C2557F;"></div>
+            <div style="font-size: 11px; font-weight: 600;">Pop Coral</div>
+          </div>
+          <div class="palette-btn" id="pal-StudyTeal" onclick="setPalette('StudyTeal', '#35857E')">
+            <div class="swatch" style="background: #35857E;"></div>
+            <div style="font-size: 11px; font-weight: 600;">Scholar Teal</div>
+          </div>
+          <div class="palette-btn" id="pal-Executive" onclick="setPalette('Executive', '#3A5F9E')">
+            <div class="swatch" style="background: #3A5F9E;"></div>
+            <div style="font-size: 11px; font-weight: 600;">Navy Steel</div>
           </div>
         </div>
       </div>
     </div>
 
     <div class="footer">
-      <span>🔒 100% Offline & Private</span>
+      <span>100% Offline & Private</span>
       <span id="osBadge">Never Leaves Your PC</span>
     </div>
   </div>
@@ -824,12 +1134,76 @@ HTML_DASHBOARD = """<!DOCTYPE html>
     let isDarkMode = true;
     let activePalette = 'Sapphire';
 
+    let dashboardDays = 7;
+    let dashboardData = null;
+
     function setTab(name) {
-      ['Overview', 'Focus', 'Timeline', 'Settings'].forEach(t => {
+      ['Overview', 'Focus', 'Timeline', 'Reports', 'Settings'].forEach(t => {
         document.getElementById('tab' + t).style.display = (t.toLowerCase() === name) ? 'flex' : 'none';
       });
       document.querySelectorAll('.nav button').forEach(b => {
         b.classList.toggle('active', b.innerText.toLowerCase() === name);
+      });
+      if (name === 'reports') pollDashboard();
+    }
+
+    function setDashboardDays(days) {
+      dashboardDays = days === 30 ? 30 : 7;
+      document.getElementById('dashWeeklyBtn').classList.toggle('active', dashboardDays === 7);
+      document.getElementById('dashMonthlyBtn').classList.toggle('active', dashboardDays === 30);
+      pollDashboard();
+    }
+
+    async function pollDashboard() {
+      try {
+        const res = await fetch('/api/dashboard?days=' + dashboardDays);
+        dashboardData = await res.json();
+        renderDashboard();
+      } catch(e) {}
+    }
+
+    function renderDashboard() {
+      if (!dashboardData) return;
+      const d = dashboardData;
+      document.getElementById('dashboardPeriodLabel').innerText = (d.period_label || '') + ' • ' + d.period_start + ' → ' + d.period_end;
+      document.getElementById('dashboardTotal').innerText = formatDuration(d.total_active);
+      document.getElementById('dashboardFocus').innerText = formatDuration(d.total_focus);
+      document.getElementById('dashboardScore').innerText = d.period_score + '%';
+      document.getElementById('dashboardAvg').innerText = formatDuration(d.avg_focus_per_day);
+      document.getElementById('dashboardBest').innerText = formatDuration(d.best_day_focus);
+      const n = (d.days || []).length;
+      document.getElementById('dashboardGoal').innerText = d.days_goal_met + '/' + n;
+
+      const bars = document.getElementById('dashboardBars');
+      bars.innerHTML = '';
+      bars.style.gridTemplateColumns = 'repeat(' + (d.days || []).length + ', 1fr)';
+      const maxFocus = Math.max(1, ...((d.days || []).map(x => x.focus)));
+      (d.days || []).forEach(day => {
+        const col = document.createElement('div');
+        col.style.cssText = 'display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%;';
+        const h = Math.max(3, Math.round((day.focus / maxFocus) * 44));
+        const isToday = day.date === d.period_end;
+        col.innerHTML =
+          '<div style="width: 100%; max-width: 16px; height: 44px; background: var(--elevated); border-radius: 3px; display: flex; align-items: flex-end; overflow: hidden; margin-bottom: 3px;">' +
+            '<div style="width: 100%; height: ' + h + 'px; background: ' + (isToday ? 'var(--accent)' : 'var(--focus)') + '; border-radius: 3px;"></div>' +
+          '</div>' +
+          '<span style="font-size: 7.5px; color: ' + (isToday ? 'var(--accent)' : 'var(--text-mut)') + ';">' + escapeHtml(day.day) + '</span>' +
+          '<span style="font-size: 7px; font-weight: 700;">' + (day.focus / 3600).toFixed(1) + 'h</span>';
+        bars.appendChild(col);
+      });
+
+      const daysBox = document.getElementById('dashboardDays');
+      daysBox.innerHTML = '';
+      [...(d.days || [])].reverse().forEach(day => {
+        const ratio = day.total_active > 0 ? Math.round(day.focus / day.total_active * 100) : 0;
+        const row = document.createElement('div');
+        row.className = 'dash-day';
+        const isToday = day.date === d.period_end;
+        row.style.background = isToday ? 'var(--card-hover)' : 'var(--elevated)';
+        row.innerHTML =
+          '<span style="font-weight: 700;">' + escapeHtml(day.date) + '</span>' +
+          '<span style="color: var(--text-sec);">Active ' + formatDuration(day.total_active) + ' • Focus ' + formatDuration(day.focus) + ' • ' + ratio + '%</span>';
+        daysBox.appendChild(row);
       });
     }
 
@@ -906,20 +1280,20 @@ HTML_DASHBOARD = """<!DOCTYPE html>
         if (sp.active) {
           playBtn.innerText = sp.paused ? '▶ Resume' : '❚❚ Pause';
           if (sp.mode === 'ShortBreak') {
-            badge.innerText = '☕ SHORT BREAK';
+            badge.innerText = 'SHORT BREAK';
             badge.style.color = 'var(--amber)';
             skipBtn.style.display = 'inline-block';
           } else if (sp.mode === 'LongBreak') {
-            badge.innerText = '🌿 LONG BREAK';
+            badge.innerText = 'LONG BREAK';
             badge.style.color = 'var(--focus)';
             skipBtn.style.display = 'inline-block';
           } else {
-            badge.innerText = '🎯 DEEP FOCUS';
+            badge.innerText = '◎ DEEP FOCUS';
             badge.style.color = 'var(--accent)';
             skipBtn.style.display = 'none';
           }
         } else {
-          badge.innerText = '🎯 READY TO FOCUS';
+          badge.innerText = '◎ READY TO FOCUS';
           badge.style.color = 'var(--text-mut)';
           playBtn.innerText = '▶ Start';
           skipBtn.style.display = 'none';
@@ -928,10 +1302,10 @@ HTML_DASHBOARD = """<!DOCTYPE html>
         // Target task banner
         const targetBanner = document.getElementById('pomoTargetBanner');
         if (sp.linked_task_title) {
-          targetBanner.innerText = '🎯 Target: ' + sp.linked_task_title;
+          targetBanner.innerText = '◎ Target: ' + sp.linked_task_title;
           targetBanner.style.color = 'var(--accent)';
         } else {
-          targetBanner.innerText = '🎯 No task target linked • Click 🎯 on any priority below';
+          targetBanner.innerText = '◎ No task target linked • Click ◎ on any priority below';
           targetBanner.style.color = 'var(--text-mut)';
         }
 
@@ -958,15 +1332,15 @@ HTML_DASHBOARD = """<!DOCTYPE html>
       const btn = document.getElementById('taskPriorityToggle');
       if (selectedPriority === 'High') {
         selectedPriority = 'Low';
-        btn.innerText = '🟢 Low';
+        btn.innerText = '● Low';
         btn.style.color = 'var(--focus)';
       } else if (selectedPriority === 'Low') {
         selectedPriority = 'Medium';
-        btn.innerText = '🟡 Med';
+        btn.innerText = '◆ Med';
         btn.style.color = 'var(--amber)';
       } else {
         selectedPriority = 'High';
-        btn.innerText = '🔴 High';
+        btn.innerText = '▲ High';
         btn.style.color = 'var(--distract)';
       }
     }
@@ -981,18 +1355,30 @@ HTML_DASHBOARD = """<!DOCTYPE html>
     }
 
     async function toggleTask(id) {
-      await fetch(`/api/tasks?action=toggle&id=${id}`);
+      await fetch(`/api/tasks?action=toggle&id=${encodeURIComponent(id)}`);
       pollMetrics();
     }
 
     async function deleteTask(id) {
-      await fetch(`/api/tasks?action=delete&id=${id}`);
+      await fetch(`/api/tasks?action=delete&id=${encodeURIComponent(id)}`);
       pollMetrics();
     }
 
     async function focusTask(id, title) {
-      await fetch(`/api/pomodoro?action=start&work=25&break=5&long=15&task_id=${id}&task_title=${encodeURIComponent(title)}`);
+      await fetch(`/api/pomodoro?action=start&work=25&break=5&long=15&task_id=${encodeURIComponent(id)}&task_title=${encodeURIComponent(title || '')}`);
       pollMetrics();
+    }
+
+    function focusTaskById(id) {
+      const tasks = (appData && appData.tasks) || [];
+      const found = tasks.find(t => t.Id === id);
+      focusTask(id, found ? found.Title : '');
+    }
+
+    function escapeHtml(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
     }
 
     function renderTasks() {
@@ -1010,7 +1396,7 @@ HTML_DASHBOARD = """<!DOCTYPE html>
       document.getElementById('tasksSummaryProgressBar').style.width = pct + '%';
 
       if (total === 0) {
-        container.innerHTML = '<div style="padding: 12px; text-align: center; font-size: 11px; color: var(--text-mut); background: var(--elevated); border-radius: 8px;">✨ All caught up! Add your next priority above.</div>';
+        container.innerHTML = '<div style="padding: 12px; text-align: center; font-size: 11px; color: var(--text-mut); background: var(--elevated); border-radius: 8px;">All caught up! Add your next priority above.</div>';
         return;
       }
 
@@ -1029,16 +1415,16 @@ HTML_DASHBOARD = """<!DOCTYPE html>
               ${t.IsCompleted ? '✓' : ''}
             </div>
             <span style="font-size: 11.5px; font-weight: 600; text-decoration: ${t.IsCompleted ? 'line-through' : 'none'}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-              ${t.Title}
+              ${escapeHtml(t.Title)}
             </span>
             <span style="font-size: 8px; font-weight: 800; padding: 1px 4px; border-radius: 3px; background: rgba(128,128,128,0.15); color: ${prioColor};">
-              ${(t.Priority || 'MED').toUpperCase()}
+              ${escapeHtml((t.Priority || 'MED').toUpperCase())}
             </span>
           </div>
           <div style="display: flex; align-items: center; gap: 6px;">
-            <span style="font-size: 9px; font-weight: 700; background: var(--card); border: 1px solid var(--border); padding: 2px 5px; border-radius: 4px;">🍅 ${t.PomodorosCompleted || 0}</span>
-            <button onclick="focusTask('${t.Id}', '${t.Title.replace(/'/g, "\\'")}')" style="background: ${isLinked ? 'var(--accent)' : 'var(--card)'}; border: 1px solid ${isLinked ? 'var(--accent)' : 'var(--border)'}; color: ${isLinked ? '#fff' : 'var(--text-sec)'}; padding: 3px 7px; border-radius: 4px; font-size: 9px; font-weight: 700; cursor: pointer;">
-              ${isLinked ? '🎯 Active' : '🎯 Focus'}
+            <span style="font-size: 9px; font-weight: 700; background: var(--card); border: 1px solid var(--border); padding: 2px 5px; border-radius: 4px;">○ ${t.PomodorosCompleted || 0}</span>
+            <button onclick="focusTaskById('${t.Id}')" style="background: ${isLinked ? 'var(--accent)' : 'var(--card)'}; border: 1px solid ${isLinked ? 'var(--accent)' : 'var(--border)'}; color: ${isLinked ? '#fff' : 'var(--text-sec)'}; padding: 3px 7px; border-radius: 4px; font-size: 9px; font-weight: 700; cursor: pointer;">
+              ${isLinked ? '◎ Active' : '◎ Focus'}
             </button>
             <button onclick="deleteTask('${t.Id}')" style="background: none; border: none; color: var(--text-mut); font-size: 11px; cursor: pointer; padding: 0 4px;">✕</button>
           </div>
@@ -1051,7 +1437,7 @@ HTML_DASHBOARD = """<!DOCTYPE html>
       if (!appData) return;
       const weekly = appData.weekly_metrics || [];
       const streak = appData.streak_days || 1;
-      document.getElementById('streakBadge').innerText = `🔥 ${streak} DAY STREAK`;
+      document.getElementById('streakBadge').innerText = `◆ ${streak} DAY STREAK`;
 
       const grid = document.getElementById('weeklyBarsGrid');
       grid.innerHTML = '';
@@ -1107,8 +1493,8 @@ HTML_DASHBOARD = """<!DOCTYPE html>
         item.className = 'app-item';
         item.innerHTML = `
           <div>
-            <div class="app-name">#${idx+1} ${app.name}</div>
-            <div class="app-meta">${app.category} • ${app.percent}%</div>
+            <div class="app-name">#${idx+1} ${escapeHtml(app.name)}</div>
+            <div class="app-meta">${escapeHtml(app.category)} • ${app.percent}%</div>
           </div>
           <div class="app-dur">${formatDuration(app.duration)}</div>
         `;
@@ -1147,8 +1533,13 @@ HTML_DASHBOARD = """<!DOCTYPE html>
       pollMetrics();
     }
 
-    setInterval(pollMetrics, 1000);
-    pollMetrics();
+    async function pollMetricsAndDashboard() {
+      await pollMetrics();
+      pollDashboard();
+    }
+
+    setInterval(pollMetricsAndDashboard, 1000);
+    pollMetricsAndDashboard();
   </script>
 </body>
 </html>
@@ -1169,6 +1560,20 @@ class FocusPulseHandler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
             self.wfile.write(json.dumps(snapshot).encode("utf-8"))
+        elif parsed.path == "/api/dashboard":
+            query = urllib.parse.parse_qs(parsed.query)
+            try:
+                days = int(query.get("days", [7])[0])
+            except (ValueError, TypeError):
+                days = 7
+            if days not in (7, 30):
+                days = 7
+            dashboard = engine.get_dashboard(days=days)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(json.dumps(dashboard).encode("utf-8"))
         elif parsed.path == "/api/tasks":
             query = urllib.parse.parse_qs(parsed.query)
             action = query.get("action", [""])[0]
@@ -1191,9 +1596,18 @@ class FocusPulseHandler(BaseHTTPRequestHandler):
             query = urllib.parse.parse_qs(parsed.query)
             action = query.get("action", [""])[0]
             if action == "start":
-                work = int(query.get("work", [25])[0])
-                brk = int(query.get("break", [5])[0])
-                lng = int(query.get("long", [15])[0])
+                try:
+                    work = int(query.get("work", [25])[0])
+                    brk = int(query.get("break", [5])[0])
+                    lng = int(query.get("long", [15])[0])
+                except (ValueError, TypeError):
+                    self.send_response(400)
+                    self.end_headers()
+                    self.wfile.write(b'{"status":"error","message":"invalid minutes"}')
+                    return
+                work = min(max(work, 1), 240)
+                brk = min(max(brk, 1), 60)
+                lng = min(max(lng, 1), 60)
                 task_id = query.get("task_id", [""])[0]
                 task_title = query.get("task_title", [""])[0]
                 engine.start_pomodoro(work, brk, lng, task_id, task_title)
@@ -1212,7 +1626,14 @@ class FocusPulseHandler(BaseHTTPRequestHandler):
             query = urllib.parse.parse_qs(parsed.query)
             action = query.get("action", [""])[0]
             if action == "start":
-                mins = int(query.get("minutes", [25])[0])
+                try:
+                    mins = int(query.get("minutes", [25])[0])
+                except (ValueError, TypeError):
+                    self.send_response(400)
+                    self.end_headers()
+                    self.wfile.write(b'{"status":"error","message":"invalid minutes"}')
+                    return
+                mins = min(max(mins, 1), 240)
                 engine.start_sprint(mins)
             elif action == "cancel":
                 engine.cancel_sprint()
@@ -1228,6 +1649,16 @@ class FocusPulseHandler(BaseHTTPRequestHandler):
         pass  # Suppress console log spam
 
 def main():
+    # Windows consoles default to cp1252; reconfigure to UTF-8 so the banner
+    # and notifications with unicode glyphs do not raise UnicodeEncodeError.
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+    try:
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
     port = 5600
     # Find open port if 5600 is taken
     for p in range(5600, 5620):
@@ -1245,8 +1676,8 @@ def main():
 
     server = HTTPServer(('127.0.0.1', port), FocusPulseHandler)
     url = f"http://127.0.0.1:{port}"
-    print(f"✦ FocusPulse Engine Active on {OS_TYPE}")
-    print(f"✦ Dashboard URL: {url}")
+    print(f"◆ FocusPulse Engine Active on {OS_TYPE}")
+    print(f"◆ Dashboard URL: {url}")
     print("Press Ctrl+C to terminate.")
 
     # Try opening browser if not in headless mode

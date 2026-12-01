@@ -100,8 +100,8 @@ namespace FocusPulse
             { "slack.exe", "Communication" },
             { "teams.exe", "Communication" },
 
-            { "spotify.exe", "Media" },
-            { "vlc.exe", "Media" },
+            { "spotify.exe", "Distraction" },
+            { "vlc.exe", "Distraction" },
 
             { "notion.exe", "Productivity" },
             { "obsidian.exe", "Productivity" },
@@ -126,7 +126,7 @@ namespace FocusPulse
             { "githubdesktop.exe", "Engineering" },
             { "Twitter.exe", "Distraction" },
             { "X.exe", "Distraction" },
-            { "steam.exe", "Gaming" }
+            { "steam.exe", "Distraction" }
         };
 
         private readonly object _lock = new object();
@@ -139,11 +139,16 @@ namespace FocusPulse
         private readonly string _storageFilePath;
         private readonly string _tasksFilePath;
         private readonly string _historyFilePath;
+        private readonly string _detailsFilePath;
         private readonly List<FocusTaskItem> _tasks = new List<FocusTaskItem>();
         private readonly Dictionary<string, double> _dailyHistory = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, DailyHistoryRecord> _dailyDetails = new Dictionary<string, DailyHistoryRecord>(StringComparer.OrdinalIgnoreCase);
 
         public bool IsPaused { get; set; }
         public bool IsPrivacyShield { get; set; }
+
+        // Accent hex of the active palette; keeps list colors meaningful instead of random.
+        public static string CurrentAccentHex = "#4079C7";
         public string ActiveProjectWorkspace { get; set; }
         public double DailyGoalHours { get; set; }
         public bool LastTickDistractionWarning { get; private set; }
@@ -187,6 +192,7 @@ namespace FocusPulse
             _storageFilePath = Path.Combine(dir, "day_metrics.json");
             _tasksFilePath = Path.Combine(dir, "tasks.json");
             _historyFilePath = Path.Combine(dir, "history.json");
+            _detailsFilePath = Path.Combine(dir, "history_details.json");
 
             LoadMetrics();
             LoadTasks();
@@ -355,6 +361,26 @@ namespace FocusPulse
             }
         }
 
+        public void StartPomodoroBreak(int breakMinutes, bool longBreak, int workMins = 25, int shortBreakMins = 5, int longBreakMins = 15)
+        {
+            lock (_lock)
+            {
+                PomodoroWorkMinutes = workMins > 0 ? workMins : 25;
+                PomodoroBreakMinutes = shortBreakMins > 0 ? shortBreakMins : 5;
+                PomodoroLongBreakMinutes = longBreakMins > 0 ? longBreakMins : 15;
+
+                int mins = breakMinutes > 0 ? breakMinutes : (longBreak ? PomodoroLongBreakMinutes : PomodoroBreakMinutes);
+                _flowSprint.IsActive = true;
+                _flowSprint.IsPaused = false;
+                _flowSprint.Mode = longBreak ? PomodoroMode.LongBreak : PomodoroMode.ShortBreak;
+                _flowSprint.TotalDurationSeconds = mins * 60;
+                _flowSprint.RemainingSeconds = _flowSprint.TotalDurationSeconds;
+                _flowSprint.SprintLabel = longBreak
+                    ? string.Format("○ Long Break ({0}m)", mins)
+                    : string.Format("○ Short Break ({0}m)", mins);
+            }
+        }
+
         public void TogglePomodoroPause()
         {
             lock (_lock)
@@ -432,7 +458,7 @@ namespace FocusPulse
                 }
                 catch
                 {
-                    try { System.Media.SystemSounds.Asterisk.Play(); } catch { }
+                    try { Console.Beep(440, 150); } catch { }
                 }
             });
         }
@@ -472,6 +498,102 @@ namespace FocusPulse
                     list.Add(m);
                 }
                 return list;
+            }
+        }
+
+        // Weekly / Monthly dashboard: per-day totals for the last N days.
+        private DailyHistoryRecord SnapshotDay(DaySummary s)
+        {
+            if (s == null) return new DailyHistoryRecord();
+            return new DailyHistoryRecord
+            {
+                Date = s.Date,
+                TotalActiveSeconds = s.TotalActiveSeconds,
+                FocusWorkSeconds = s.FocusWorkSeconds,
+                GeneralSeconds = s.GeneralSeconds,
+                DistractionSeconds = s.DistractionSeconds,
+                WindowSwitches = s.WindowSwitches
+            };
+        }
+
+        private DailyHistoryRecord LookupDay(string dateKey, bool isToday)
+        {
+            if (isToday) return SnapshotDay(_summary);
+            DailyHistoryRecord rec = null;
+            if (_dailyDetails.TryGetValue(dateKey, out rec) && rec != null) return rec;
+            double focusSec = 0;
+            if (_dailyHistory.TryGetValue(dateKey, out focusSec))
+            {
+                return new DailyHistoryRecord
+                {
+                    Date = dateKey,
+                    TotalActiveSeconds = 0,
+                    FocusWorkSeconds = focusSec,
+                    GeneralSeconds = 0,
+                    DistractionSeconds = 0,
+                    WindowSwitches = 0
+                };
+            }
+            return new DailyHistoryRecord { Date = dateKey };
+        }
+
+        public DashboardSummary GetDashboard(int dayCount, double dailyGoalHours)
+        {
+            lock (_lock)
+            {
+                int days = dayCount == 30 ? 30 : 7;
+                DateTime today = DateTime.Today;
+                DashboardSummary dash = new DashboardSummary();
+                dash.PeriodStartDate = today.AddDays(-(days - 1)).ToString("yyyy-MM-dd");
+                dash.PeriodEndDate = today.ToString("yyyy-MM-dd");
+                dash.PeriodLabel = days == 7 ? "Last 7 days" : "Last 30 days";
+
+                double goalSeconds = (dailyGoalHours > 0 ? dailyGoalHours : 4.0) * 3600.0;
+                for (int i = days - 1; i >= 0; i--)
+                {
+                    DateTime day = today.AddDays(-i);
+                    string dateKey = day.ToString("yyyy-MM-dd");
+                    bool isToday = dateKey == _summary.Date;
+                    DailyHistoryRecord rec = LookupDay(dateKey, isToday);
+                    dash.Days.Add(rec);
+                    dash.TotalActiveSeconds += rec.TotalActiveSeconds;
+                    dash.TotalFocusSeconds += rec.FocusWorkSeconds;
+                    dash.TotalGeneralSeconds += rec.GeneralSeconds;
+                    dash.TotalDistractionSeconds += rec.DistractionSeconds;
+                    if (rec.TotalActiveSeconds > 0) dash.DaysWithActivity++;
+                    if (rec.FocusWorkSeconds >= goalSeconds && goalSeconds > 0) dash.DaysGoalMet++;
+                    if (rec.FocusWorkSeconds > dash.BestDayFocusSeconds)
+                    {
+                        dash.BestDayFocusSeconds = rec.FocusWorkSeconds;
+                        dash.BestDayDate = dateKey;
+                    }
+                }
+                dash.AverageFocusSecondsPerDay = days > 0 ? dash.TotalFocusSeconds / days : 0;
+                dash.AverageActiveSecondsPerDay = days > 0 ? dash.TotalActiveSeconds / days : 0;
+                dash.PeriodFocusRatio = dash.TotalActiveSeconds > 0
+                    ? Math.Max(0.0, Math.Min(100.0, (dash.TotalFocusSeconds / dash.TotalActiveSeconds) * 100.0))
+                    : 0.0;
+                // Period score mirrors DaySummary.CalculateFocusScore on aggregates.
+                if (dash.TotalActiveSeconds >= 45)
+                {
+                    double score = dash.PeriodFocusRatio;
+                    double activeHours = Math.Max(0.2, dash.TotalActiveSeconds / 3600.0);
+                    int totalSwitches = 0;
+                    foreach (DailyHistoryRecord r in dash.Days) totalSwitches += r.WindowSwitches;
+                    double switchesPerHour = totalSwitches / activeHours;
+                    if (switchesPerHour > 80) score -= Math.Min(25, (switchesPerHour - 80) * 0.4);
+                    if (dash.TotalDistractionSeconds > 0) score -= (dash.TotalDistractionSeconds / dash.TotalActiveSeconds) * 30.0;
+                    dash.PeriodScore = Math.Max(0, Math.Min(100, (int)Math.Round(score)));
+                }
+                else
+                {
+                    dash.PeriodScore = 100;
+                }
+                if (string.IsNullOrEmpty(dash.BestDayDate) && dash.Days.Count > 0)
+                {
+                    dash.BestDayDate = dash.Days[dash.Days.Count - 1].Date;
+                }
+                return dash;
             }
         }
 
@@ -556,7 +678,12 @@ namespace FocusPulse
             uint idleMs = 0;
             if (NativeMethods.GetLastInputInfo(ref lii))
             {
-                idleMs = (uint)Environment.TickCount - lii.dwTime;
+                // GetLastInputInfo returns a 32-bit tick count that wraps every ~49.7 days.
+                // Reconcile with the current tick count so idle is still classified correctly
+                // after a single wrap (works on .NET Framework 4.x / C# 5 without TickCount64).
+                ulong now = (ulong)(uint)Environment.TickCount;
+                ulong dw = lii.dwTime;
+                idleMs = (uint)((now >= dw) ? (now - dw) : (now + 0x100000000UL - dw));
             }
             double idleSec = idleMs / 1000.0;
             bool isIdle = idleSec >= _idleTimeoutSeconds;
@@ -572,11 +699,13 @@ namespace FocusPulse
                 NativeMethods.GetWindowThreadProcessId(hwnd, out pid);
 
                 // Ignore FocusPulse self-window so inspecting stats never hijacks the session!
+                // Reuse only the base exe (never the ":site" track key), otherwise the
+                // site suffix is appended again below and the key grows each tick.
                 if (pid != 0 && pid == _myPid)
                 {
                     lock (_lock)
                     {
-                        appExe = _currentWindow.AppName;
+                        appExe = GetBaseExeName(_currentWindow.AppName);
                         title = _currentWindow.WindowTitle;
                     }
                 }
@@ -590,7 +719,7 @@ namespace FocusPulse
                     {
                         lock (_lock)
                         {
-                            appExe = _currentWindow.AppName;
+                            appExe = GetBaseExeName(_currentWindow.AppName);
                             title = _currentWindow.WindowTitle;
                         }
                     }
@@ -631,7 +760,7 @@ namespace FocusPulse
                 {
                     if (!string.IsNullOrEmpty(_currentWindow.AppName) && !_currentWindow.AppName.Equals("Desktop", StringComparison.OrdinalIgnoreCase))
                     {
-                        appExe = _currentWindow.AppName;
+                        appExe = GetBaseExeName(_currentWindow.AppName);
                         title = _currentWindow.WindowTitle;
                     }
                     else
@@ -653,6 +782,10 @@ namespace FocusPulse
                 string today = DateTime.Today.ToString("yyyy-MM-dd");
                 if (_summary.Date != today)
                 {
+                    // Archive the finished day so the streak/weekly view survives a
+                    // midnight rollover even if SaveMetrics was due later.
+                    _dailyHistory[_summary.Date] = _summary.FocusWorkSeconds;
+                    _dailyDetails[_summary.Date] = SnapshotDay(_summary);
                     _summary = new DaySummary();
                 }
 
@@ -712,20 +845,22 @@ namespace FocusPulse
                     }
 
                     // Application Metrics (Ignore FocusPulse and widget itself)
-                    if (appExe.IndexOf("FocusPulse", StringComparison.OrdinalIgnoreCase) < 0 &&
-                        appExe.IndexOf("ActivityWatch", StringComparison.OrdinalIgnoreCase) < 0 &&
-                        appExe.IndexOf("Widget", StringComparison.OrdinalIgnoreCase) < 0)
+                    string baseExe = GetBaseExeName(appExe);
+                    if (baseExe.IndexOf("FocusPulse", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        baseExe.IndexOf("ActivityWatch", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        baseExe.IndexOf("Widget", StringComparison.OrdinalIgnoreCase) < 0)
                     {
-                        string trackKey = appExe;
-                        if (IsBrowserProcess(appExe))
+                        string trackKey = baseExe;
+                        if (IsBrowserProcess(baseExe))
                         {
                             bool isStudy;
                             string domain = ExtractBrowserDomainOrPlatform(title, out isStudy);
                             if (!string.IsNullOrEmpty(domain))
                             {
-                                trackKey = appExe + ":" + domain;
+                                trackKey = baseExe + ":" + domain;
                             }
                         }
+                        trackKey = CanonicalAppKey(trackKey);
 
                         double curSec = 0;
                         if (_summary.AppDurations.TryGetValue(trackKey, out curSec))
@@ -737,14 +872,15 @@ namespace FocusPulse
                             _summary.AppDurations[trackKey] = 1.0;
                         }
 
-                        // Session Switch Logic
+                        // Session Switch Logic (Privacy Shield masks the stored title).
+                        string displayTitle = IsPrivacyShield ? "Private Workspace" : title;
                         if (!string.Equals(_currentWindow.AppName, trackKey, StringComparison.OrdinalIgnoreCase) ||
-                            !string.Equals(_currentWindow.WindowTitle, title, StringComparison.OrdinalIgnoreCase))
+                            !string.Equals(_currentWindow.WindowTitle, displayTitle, StringComparison.OrdinalIgnoreCase))
                         {
                             _summary.WindowSwitches++;
                             _currentWindow.AppName = trackKey;
                             _currentWindow.FriendlyName = ResolveFriendlyTitle(trackKey);
-                            _currentWindow.WindowTitle = title;
+                            _currentWindow.WindowTitle = displayTitle;
                             _currentWindow.StartTime = DateTime.Now;
                             _currentWindow.ElapsedSeconds = 1;
                         }
@@ -755,12 +891,13 @@ namespace FocusPulse
                     }
                     else
                     {
-                        if (!string.Equals(_currentWindow.AppName, appExe, StringComparison.OrdinalIgnoreCase) ||
-                            !string.Equals(_currentWindow.WindowTitle, title, StringComparison.OrdinalIgnoreCase))
+                        string displayTitle = IsPrivacyShield ? "Private Workspace" : title;
+                        if (!string.Equals(_currentWindow.AppName, baseExe, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(_currentWindow.WindowTitle, displayTitle, StringComparison.OrdinalIgnoreCase))
                         {
-                            _currentWindow.AppName = appExe;
-                            _currentWindow.FriendlyName = ResolveFriendlyTitle(appExe);
-                            _currentWindow.WindowTitle = title;
+                            _currentWindow.AppName = baseExe;
+                            _currentWindow.FriendlyName = ResolveFriendlyTitle(baseExe);
+                            _currentWindow.WindowTitle = displayTitle;
                             _currentWindow.StartTime = DateTime.Now;
                             _currentWindow.ElapsedSeconds = 1;
                         }
@@ -799,7 +936,7 @@ namespace FocusPulse
                                     _flowSprint.Mode = PomodoroMode.LongBreak;
                                     _flowSprint.TotalDurationSeconds = PomodoroLongBreakMinutes * 60;
                                     _flowSprint.RemainingSeconds = _flowSprint.TotalDurationSeconds;
-                                    _flowSprint.SprintLabel = string.Format("🌿 Long Break ({0}m)", PomodoroLongBreakMinutes);
+                                    _flowSprint.SprintLabel = string.Format("○ Long Break ({0}m)", PomodoroLongBreakMinutes);
                                 }
                                 else
                                 {
@@ -807,7 +944,7 @@ namespace FocusPulse
                                     _flowSprint.Mode = PomodoroMode.ShortBreak;
                                     _flowSprint.TotalDurationSeconds = PomodoroBreakMinutes * 60;
                                     _flowSprint.RemainingSeconds = _flowSprint.TotalDurationSeconds;
-                                    _flowSprint.SprintLabel = string.Format("☕ Short Break ({0}m)", PomodoroBreakMinutes);
+                                    _flowSprint.SprintLabel = string.Format("○ Short Break ({0}m)", PomodoroBreakMinutes);
                                 }
                             }
                             else if (_flowSprint.Mode == PomodoroMode.ShortBreak)
@@ -844,11 +981,32 @@ namespace FocusPulse
         public static bool IsBrowserProcess(string exeName)
         {
             if (string.IsNullOrEmpty(exeName)) return false;
-            string lower = exeName.ToLower();
-            if (lower.Contains(":")) lower = lower.Split(':')[0];
+            string lower = GetBaseExeName(exeName).ToLower();
             return lower == "chrome.exe" || lower == "msedge.exe" || lower == "firefox.exe" || 
                    lower == "brave.exe" || lower == "opera.exe" || lower == "vivaldi.exe" || 
                    lower == "arc.exe" || lower == "waterfox.exe" || lower == "chromium.exe";
+        }
+
+        public static string GetBaseExeName(string appExe)
+        {
+            if (string.IsNullOrEmpty(appExe)) return appExe;
+            int colon = appExe.IndexOf(':');
+            return colon >= 0 ? appExe.Substring(0, colon) : appExe;
+        }
+
+        // Sub-tracked keys look like "chrome.exe:X / Twitter". An earlier bug grew
+        // them ("...:X / Twitter:X / Twitter") and listed each as a separate app.
+        // Canonicalize back to a single suffix so duplicates merge into one entry.
+        public static string CanonicalAppKey(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return key;
+            int first = key.IndexOf(':');
+            if (first < 0) return key;
+            string exe = key.Substring(0, first);
+            string rest = key.Substring(first + 1);
+            int second = rest.IndexOf(':');
+            if (second >= 0) rest = rest.Substring(0, second);
+            return exe + ":" + rest;
         }
 
         public static string GetBrowserShortName(string exeName)
@@ -878,14 +1036,22 @@ namespace FocusPulse
                 lower.Contains("documentation") || lower.Contains("docs") || lower.Contains("coding") ||
                 lower.Contains("programming") || lower.Contains("developer") || lower.Contains("conference") ||
                 lower.Contains("paper") || lower.Contains("research") || lower.Contains("academic") ||
-                lower.Contains("deep learning") || lower.Contains("machine learning") || lower.Contains("ai") ||
+                lower.Contains("deep learning") || lower.Contains("machine learning") ||
                 lower.Contains("algorithm") || lower.Contains("math") || lower.Contains("science") ||
                 lower.Contains("physics") || lower.Contains("history") || lower.Contains("university") ||
-                lower.Contains("mit") || lower.Contains("stanford") || lower.Contains("harvard") ||
+                lower.Contains("stanford") || lower.Contains("harvard") ||
                 lower.Contains("khan academy") || lower.Contains("crash course") || lower.Contains("analysis") ||
                 lower.Contains("benchmark") || lower.Contains("leetcode") || lower.Contains("interview") ||
-                lower.Contains("exam") || lower.Contains("prep") || lower.Contains("class") || lower.Contains("syllabus") ||
+                lower.Contains("syllabus") ||
                 lower.Contains("education") || lower.Contains("curriculum") || lower.Contains("thesis") || lower.Contains("journal");
+
+            // Short tokens must match as whole words, otherwise "ai" matches "gmail/said",
+            // "mit" matches "submit/commit/limit", "exam" matches "example", etc.
+            if (ContainsWord(lower, "ai") || ContainsWord(lower, "mit") || ContainsWord(lower, "exam") ||
+                ContainsWord(lower, "prep") || ContainsWord(lower, "class"))
+            {
+                hasStudyKeywords = true;
+            }
 
             if (lower.Contains("youtube"))
             {
@@ -984,6 +1150,23 @@ namespace FocusPulse
             return null;
         }
 
+        private static bool ContainsWord(string text, string word)
+        {
+            if (text == null || string.IsNullOrEmpty(word)) return false;
+            int idx = 0;
+            while (true)
+            {
+                idx = text.IndexOf(word, idx, StringComparison.Ordinal);
+                if (idx < 0) return false;
+                bool leftBoundary = idx == 0 || !char.IsLetterOrDigit(text[idx - 1]);
+                int end = idx + word.Length;
+                bool rightBoundary = end >= text.Length || !char.IsLetterOrDigit(text[end]);
+                if (leftBoundary && rightBoundary) return true;
+                idx += word.Length;
+                if (idx >= text.Length) return false;
+            }
+        }
+
         public static ProductivityClass DetermineProductivity(string appExe, string windowTitle)
         {
             string lowerExe = (appExe ?? "").ToLower();
@@ -1055,6 +1238,33 @@ namespace FocusPulse
             return ProductivityClass.General;
         }
 
+        private static string _logDir;
+
+        private static string LogDir
+        {
+            get
+            {
+                if (_logDir == null)
+                {
+                    _logDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FocusPulse");
+                    try { if (!Directory.Exists(_logDir)) Directory.CreateDirectory(_logDir); } catch { }
+                }
+                return _logDir;
+            }
+        }
+
+        // Centralized error logger so silent failures surface in crash.log instead of being swallowed.
+        public static void LogException(string context, Exception ex)
+        {
+            try
+            {
+                string entry = string.Format("{0} [{1}]: {2}\n{3}\n\n",
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), context, ex.Message, ex.StackTrace);
+                System.IO.File.AppendAllText(Path.Combine(LogDir, "crash.log"), entry);
+            }
+            catch { }
+        }
+
         private static string QueryProcessBinary(uint pid)
         {
             IntPtr hProc = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
@@ -1096,6 +1306,7 @@ namespace FocusPulse
         public static string ResolveFriendlyTitle(string appExe)
         {
             if (string.IsNullOrEmpty(appExe)) return "Unknown";
+            appExe = CanonicalAppKey(appExe);
 
             // If it's a sub-tracked browser site e.g. "chrome.exe:YouTube (Study & Research)"
             if (appExe.Contains(":"))
@@ -1136,6 +1347,7 @@ namespace FocusPulse
         public static string ResolveCategory(string appExe)
         {
             if (string.IsNullOrEmpty(appExe)) return "General";
+            appExe = CanonicalAppKey(appExe);
 
             if (appExe.Contains(":"))
             {
@@ -1192,8 +1404,24 @@ namespace FocusPulse
                 double total = _summary.TotalActiveSeconds;
                 if (total <= 0) total = 1.0;
 
-                int colorIdx = 0;
+                // Merge legacy polluted keys ("exe:site:site") into one canonical
+                // entry so the UI shows a single row per site, not a growing list.
+                Dictionary<string, double> merged = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
                 foreach (KeyValuePair<string, double> kvp in _summary.AppDurations)
+                {
+                    string canon = CanonicalAppKey(kvp.Key);
+                    double cur = 0;
+                    if (merged.TryGetValue(canon, out cur))
+                    {
+                        merged[canon] = cur + kvp.Value;
+                    }
+                    else
+                    {
+                        merged[canon] = kvp.Value;
+                    }
+                }
+
+                foreach (KeyValuePair<string, double> kvp in merged)
                 {
                     if (kvp.Key.IndexOf("FocusPulse", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         kvp.Key.IndexOf("ActivityWatch", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -1245,7 +1473,11 @@ namespace FocusPulse
                     rec.Productivity = prod;
                     rec.DurationSeconds = kvp.Value;
                     rec.PercentOfTotal = Math.Min(100.0, (kvp.Value / total) * 100.0);
-                    rec.ColorHex = FocusPulseStyles.GetSwatch(colorIdx++);
+                    // Color encodes meaning, not a random rainbow per row:
+                    // focus = current accent, general = neutral slate, distraction = muted red.
+                    rec.ColorHex = prod == ProductivityClass.FocusWork
+                        ? CurrentAccentHex
+                        : (prod == ProductivityClass.Distraction ? "#E0705F" : "#7C8AA0");
                     rec.IconGlyph = FocusPulseStyles.GetAppGlyph(friendly);
                     list.Add(rec);
                 }
@@ -1291,9 +1523,13 @@ namespace FocusPulse
                     _dailyHistory[_summary.Date] = _summary.FocusWorkSeconds;
                     string histJson = ser.Serialize(_dailyHistory);
                     File.WriteAllText(_historyFilePath, histJson);
+
+                    _dailyDetails[_summary.Date] = SnapshotDay(_summary);
+                    string detailsJson = ser.Serialize(_dailyDetails);
+                    File.WriteAllText(_detailsFilePath, detailsJson);
                 }
             }
-            catch { }
+            catch (Exception ex) { LogException("SaveMetrics", ex); }
         }
 
         public void ResetMetrics()
@@ -1326,7 +1562,40 @@ namespace FocusPulse
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { LogException("LoadMetrics-History", ex); }
+
+            // Rich per-day dashboard file (additive: history.json above is unchanged).
+            // Older installs have only focus seconds; LookupDay synthesizes the rest.
+            try
+            {
+                if (File.Exists(_detailsFilePath))
+                {
+                    string detailsJson = File.ReadAllText(_detailsFilePath);
+                    JavaScriptSerializer detailsSer = new JavaScriptSerializer();
+                    Dictionary<string, object> rawDetails = detailsSer.Deserialize<Dictionary<string, object>>(detailsJson);
+                    if (rawDetails != null)
+                    {
+                        foreach (KeyValuePair<string, object> kvp in rawDetails)
+                        {
+                            if (kvp.Value is Dictionary<string, object>)
+                            {
+                                Dictionary<string, object> d = (Dictionary<string, object>)kvp.Value;
+                                DailyHistoryRecord rec = new DailyHistoryRecord();
+                                rec.Date = d.ContainsKey("Date") ? Convert.ToString(d["Date"]) : kvp.Key;
+                                if (string.IsNullOrEmpty(rec.Date)) rec.Date = kvp.Key;
+                                if (d.ContainsKey("TotalActiveSeconds")) rec.TotalActiveSeconds = Convert.ToDouble(d["TotalActiveSeconds"]);
+                                if (d.ContainsKey("FocusWorkSeconds")) rec.FocusWorkSeconds = Convert.ToDouble(d["FocusWorkSeconds"]);
+                                else if (_dailyHistory.ContainsKey(kvp.Key)) rec.FocusWorkSeconds = _dailyHistory[kvp.Key];
+                                if (d.ContainsKey("GeneralSeconds")) rec.GeneralSeconds = Convert.ToDouble(d["GeneralSeconds"]);
+                                if (d.ContainsKey("DistractionSeconds")) rec.DistractionSeconds = Convert.ToDouble(d["DistractionSeconds"]);
+                                if (d.ContainsKey("WindowSwitches")) rec.WindowSwitches = Convert.ToInt32(d["WindowSwitches"]);
+                                _dailyDetails[kvp.Key] = rec;
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) { LogException("LoadMetrics-Details", ex); }
 
             try
             {
@@ -1365,7 +1634,40 @@ namespace FocusPulse
                                     {
                                         continue;
                                     }
-                                    _summary.AppDurations[kvp.Key] = Convert.ToDouble(kvp.Value);
+                                    string canonKey = CanonicalAppKey(kvp.Key);
+                                    double prior = 0;
+                                    if (_summary.AppDurations.TryGetValue(canonKey, out prior))
+                                    {
+                                        _summary.AppDurations[canonKey] = prior + Convert.ToDouble(kvp.Value);
+                                    }
+                                    else
+                                    {
+                                        _summary.AppDurations[canonKey] = Convert.ToDouble(kvp.Value);
+                                    }
+                                }
+                            }
+                            if (dict.ContainsKey("ProjectDurations") && dict["ProjectDurations"] is Dictionary<string, object>)
+                            {
+                                Dictionary<string, object> projDict = (Dictionary<string, object>)dict["ProjectDurations"];
+                                foreach (KeyValuePair<string, object> kvp in projDict)
+                                {
+                                    _summary.ProjectDurations[kvp.Key] = Convert.ToDouble(kvp.Value);
+                                }
+                            }
+                            if (dict.ContainsKey("HourlyActiveSeconds") && dict["HourlyActiveSeconds"] is object[])
+                            {
+                                object[] arr = (object[])dict["HourlyActiveSeconds"];
+                                for (int i = 0; i < arr.Length && i < 24; i++)
+                                {
+                                    _summary.HourlyActiveSeconds[i] = Convert.ToDouble(arr[i]);
+                                }
+                            }
+                            if (dict.ContainsKey("HourlyFocusSeconds") && dict["HourlyFocusSeconds"] is object[])
+                            {
+                                object[] arr = (object[])dict["HourlyFocusSeconds"];
+                                for (int i = 0; i < arr.Length && i < 24; i++)
+                                {
+                                    _summary.HourlyFocusSeconds[i] = Convert.ToDouble(arr[i]);
                                 }
                             }
                             return;
@@ -1373,7 +1675,7 @@ namespace FocusPulse
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { LogException("LoadMetrics-Storage", ex); }
 
             _summary = new DaySummary();
         }
@@ -1412,7 +1714,7 @@ namespace FocusPulse
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { LogException("LoadTasks", ex); }
 
             lock (_lock)
             {
@@ -1435,7 +1737,7 @@ namespace FocusPulse
                     File.WriteAllText(_tasksFilePath, json);
                 }
             }
-            catch { }
+            catch (Exception ex) { LogException("SaveTasks", ex); }
         }
     }
 }

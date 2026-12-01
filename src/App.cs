@@ -18,7 +18,9 @@ namespace FocusPulse
             }
             catch
             {
-                createdNew = true;
+                // A mutex failure (e.g. access denied, name collision) must not silently
+                // allow a second instance. Fail closed: treat as "already running."
+                createdNew = false;
             }
 
             if (!createdNew)
@@ -36,7 +38,7 @@ namespace FocusPulse
                 {
                     string logDir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FocusPulse");
                     if (!System.IO.Directory.Exists(logDir)) System.IO.Directory.CreateDirectory(logDir);
-                    System.IO.File.WriteAllText(System.IO.Path.Combine(logDir, "crash.log"), e.ExceptionObject.ToString());
+                    System.IO.File.AppendAllText(System.IO.Path.Combine(logDir, "crash.log"), e.ExceptionObject.ToString() + "\n\n");
                 }
                 catch { }
             };
@@ -51,7 +53,7 @@ namespace FocusPulse
                     {
                         string logDir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FocusPulse");
                         if (!System.IO.Directory.Exists(logDir)) System.IO.Directory.CreateDirectory(logDir);
-                        System.IO.File.WriteAllText(System.IO.Path.Combine(logDir, "dispatcher_crash.log"), e.Exception.ToString());
+                        System.IO.File.AppendAllText(System.IO.Path.Combine(logDir, "dispatcher_crash.log"), e.Exception.ToString() + "\n\n");
                     }
                     catch { }
                     e.Handled = true;
@@ -67,7 +69,7 @@ namespace FocusPulse
                 {
                     string logDir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FocusPulse");
                     if (!System.IO.Directory.Exists(logDir)) System.IO.Directory.CreateDirectory(logDir);
-                    System.IO.File.WriteAllText(System.IO.Path.Combine(logDir, "startup.log"), ex.ToString());
+                    System.IO.File.AppendAllText(System.IO.Path.Combine(logDir, "startup.log"), ex.ToString() + "\n\n");
                 }
                 catch { }
 

@@ -26,7 +26,7 @@ namespace FocusPulse
         {
             get
             {
-                TimeSpan t = TimeSpan.FromSeconds(DurationSeconds);
+                TimeSpan t = TimeSpan.FromSeconds(Math.Max(0, DurationSeconds));
                 if (t.TotalHours >= 1)
                 {
                     return string.Format("{0}h {1}m", (int)t.TotalHours, t.Minutes);
@@ -75,7 +75,7 @@ namespace FocusPulse
         {
             get
             {
-                TimeSpan t = TimeSpan.FromSeconds(TotalActiveSeconds);
+                TimeSpan t = TimeSpan.FromSeconds(Math.Max(0, TotalActiveSeconds));
                 if (t.TotalHours >= 1)
                 {
                     return string.Format("{0}h {1}m", (int)t.TotalHours, t.Minutes);
@@ -88,7 +88,7 @@ namespace FocusPulse
         {
             get
             {
-                TimeSpan t = TimeSpan.FromSeconds(TotalIdleSeconds);
+                TimeSpan t = TimeSpan.FromSeconds(Math.Max(0, TotalIdleSeconds));
                 if (t.TotalHours >= 1)
                 {
                     return string.Format("{0}h {1}m", (int)t.TotalHours, t.Minutes);
@@ -101,7 +101,7 @@ namespace FocusPulse
         {
             get
             {
-                TimeSpan t = TimeSpan.FromSeconds(FocusWorkSeconds);
+                TimeSpan t = TimeSpan.FromSeconds(Math.Max(0, FocusWorkSeconds));
                 if (t.TotalHours >= 1)
                 {
                     return string.Format("{0}h {1}m", (int)t.TotalHours, t.Minutes);
@@ -110,7 +110,8 @@ namespace FocusPulse
             }
         }
 
-        public double FocusRatio
+        // Share of tracked time the user was active (not idle). Was misnamed FocusRatio.
+        public double ActiveRatio
         {
             get
             {
@@ -120,24 +121,37 @@ namespace FocusPulse
             }
         }
 
+        // Share of active time spent on focus-work (Engineering/Office/study). 0-100.
+        public double FocusRatio
+        {
+            get
+            {
+                if (TotalActiveSeconds <= 0) return 0.0;
+                return Math.Max(0.0, Math.Min(100.0, (Math.Max(0, FocusWorkSeconds) / TotalActiveSeconds) * 100.0));
+            }
+        }
+
         public int CalculateFocusScore()
         {
-            if (TotalActiveSeconds < 45) return 100;
+            double totalActive = Math.Max(0, TotalActiveSeconds);
+            if (totalActive < 45) return 100;
 
-            double ratio = FocusWorkSeconds / Math.Max(1.0, TotalActiveSeconds);
+            double focus = Math.Max(0, FocusWorkSeconds);
+            double distraction = Math.Max(0, DistractionSeconds);
+            double ratio = focus / Math.Max(1.0, totalActive);
             double score = ratio * 100.0;
 
-            double activeHours = Math.Max(0.2, TotalActiveSeconds / 3600.0);
-            double switchesPerHour = WindowSwitches / activeHours;
+            double activeHours = Math.Max(0.2, totalActive / 3600.0);
+            double switchesPerHour = Math.Max(0, WindowSwitches) / activeHours;
 
-            if (switchesPerHour > 60)
+            if (switchesPerHour > 80)
             {
-                score -= Math.Min(25, (switchesPerHour - 60) * 0.4);
+                score -= Math.Min(25, (switchesPerHour - 80) * 0.4);
             }
 
-            if (DistractionSeconds > 0)
+            if (distraction > 0)
             {
-                double distractRatio = DistractionSeconds / TotalActiveSeconds;
+                double distractRatio = distraction / Math.Max(1.0, totalActive);
                 score -= (distractRatio * 30.0);
             }
 
@@ -194,6 +208,133 @@ namespace FocusPulse
         }
     }
 
+    public class DailyHistoryRecord
+    {
+        public string Date { get; set; }
+        public double TotalActiveSeconds { get; set; }
+        public double FocusWorkSeconds { get; set; }
+        public double GeneralSeconds { get; set; }
+        public double DistractionSeconds { get; set; }
+        public int WindowSwitches { get; set; }
+
+        public DailyHistoryRecord()
+        {
+            Date = "";
+        }
+
+        public string FormattedActive
+        {
+            get
+            {
+                TimeSpan t = TimeSpan.FromSeconds(Math.Max(0, TotalActiveSeconds));
+                if (t.TotalHours >= 1) return string.Format("{0}h {1}m", (int)t.TotalHours, t.Minutes);
+                return string.Format("{0}m", (int)t.TotalMinutes);
+            }
+        }
+
+        public string FormattedFocus
+        {
+            get
+            {
+                TimeSpan t = TimeSpan.FromSeconds(Math.Max(0, FocusWorkSeconds));
+                if (t.TotalHours >= 1) return string.Format("{0}h {1}m", (int)t.TotalHours, t.Minutes);
+                return string.Format("{0}m", (int)t.TotalMinutes);
+            }
+        }
+
+        public double FocusRatio
+        {
+            get
+            {
+                if (TotalActiveSeconds <= 0) return 0.0;
+                return Math.Max(0.0, Math.Min(100.0, (Math.Max(0, FocusWorkSeconds) / TotalActiveSeconds) * 100.0));
+            }
+        }
+
+        public int CalculateScore()
+        {
+            double totalActive = Math.Max(0, TotalActiveSeconds);
+            if (totalActive < 45) return 100;
+            double focus = Math.Max(0, FocusWorkSeconds);
+            double distraction = Math.Max(0, DistractionSeconds);
+            double score = (focus / Math.Max(1.0, totalActive)) * 100.0;
+            double activeHours = Math.Max(0.2, totalActive / 3600.0);
+            double switchesPerHour = Math.Max(0, WindowSwitches) / activeHours;
+            if (switchesPerHour > 80) score -= Math.Min(25, (switchesPerHour - 80) * 0.4);
+            if (distraction > 0) score -= (distraction / Math.Max(1.0, totalActive)) * 30.0;
+            return Math.Max(0, Math.Min(100, (int)Math.Round(score)));
+        }
+    }
+
+    public class DashboardSummary
+    {
+        public string PeriodStartDate { get; set; }
+        public string PeriodEndDate { get; set; }
+        public string PeriodLabel { get; set; }
+        public double TotalActiveSeconds { get; set; }
+        public double TotalFocusSeconds { get; set; }
+        public double TotalGeneralSeconds { get; set; }
+        public double TotalDistractionSeconds { get; set; }
+        public double AverageFocusSecondsPerDay { get; set; }
+        public double AverageActiveSecondsPerDay { get; set; }
+        public string BestDayDate { get; set; }
+        public double BestDayFocusSeconds { get; set; }
+        public int DaysWithActivity { get; set; }
+        public int DaysGoalMet { get; set; }
+        public int PeriodScore { get; set; }
+        public double PeriodFocusRatio { get; set; }
+        public List<DailyHistoryRecord> Days { get; set; }
+
+        public DashboardSummary()
+        {
+            Days = new List<DailyHistoryRecord>();
+            PeriodStartDate = "";
+            PeriodEndDate = "";
+            PeriodLabel = "";
+            BestDayDate = "";
+        }
+
+        public string FormattedTotalActive
+        {
+            get
+            {
+                TimeSpan t = TimeSpan.FromSeconds(Math.Max(0, TotalActiveSeconds));
+                if (t.TotalHours >= 1) return string.Format("{0}h {1}m", (int)t.TotalHours, t.Minutes);
+                return string.Format("{0}m", (int)t.TotalMinutes);
+            }
+        }
+
+        public string FormattedTotalFocus
+        {
+            get
+            {
+                TimeSpan t = TimeSpan.FromSeconds(Math.Max(0, TotalFocusSeconds));
+                if (t.TotalHours >= 1) return string.Format("{0}h {1}m", (int)t.TotalHours, t.Minutes);
+                return string.Format("{0}m", (int)t.TotalMinutes);
+            }
+        }
+
+        public string FormattedAverageFocusPerDay
+        {
+            get
+            {
+                TimeSpan t = TimeSpan.FromSeconds(Math.Max(0, AverageFocusSecondsPerDay));
+                if (t.TotalHours >= 1) return string.Format("{0}h {1}m", (int)t.TotalHours, t.Minutes);
+                return string.Format("{0}m", (int)t.TotalMinutes);
+            }
+        }
+
+        public string FormattedBestDay
+        {
+            get
+            {
+                TimeSpan t = TimeSpan.FromSeconds(Math.Max(0, BestDayFocusSeconds));
+                if (t.TotalHours >= 1) return string.Format("{0}h {1}m", (int)t.TotalHours, t.Minutes);
+                return string.Format("{0}m", (int)t.TotalMinutes);
+            }
+        }
+    }
+
     public class FlowSprintSession
     {
         public bool IsActive { get; set; }
@@ -237,7 +378,7 @@ namespace FocusPulse
             get
             {
                 if (TotalDurationSeconds <= 0) return 0;
-                return Math.Min(100.0, ((TotalDurationSeconds - RemainingSeconds) / (double)TotalDurationSeconds) * 100.0);
+                return Math.Max(0.0, Math.Min(100.0, ((TotalDurationSeconds - RemainingSeconds) / (double)TotalDurationSeconds) * 100.0));
             }
         }
     }
@@ -261,7 +402,7 @@ namespace FocusPulse
         {
             get
             {
-                TimeSpan t = TimeSpan.FromSeconds(ContinuousScreenSeconds);
+                TimeSpan t = TimeSpan.FromSeconds(Math.Max(0, ContinuousScreenSeconds));
                 return string.Format("{0}m", (int)t.TotalMinutes);
             }
         }
@@ -294,7 +435,7 @@ namespace FocusPulse
         {
             get
             {
-                TimeSpan t = TimeSpan.FromSeconds(ElapsedSeconds);
+                TimeSpan t = TimeSpan.FromSeconds(Math.Max(0, ElapsedSeconds));
                 return string.Format("{0:D2}:{1:D2}:{2:D2}", (int)t.TotalHours, t.Minutes, t.Seconds);
             }
         }
@@ -332,7 +473,7 @@ namespace FocusPulse
             Left = -1;
             Top = -1;
             Width = 400;
-            Height = 740;
+            Height = 560;
             IsMiniMode = false;
             AlwaysOnTop = false; // Normal desktop window by default
             ShowInTaskbar = true;

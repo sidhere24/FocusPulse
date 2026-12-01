@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <!-- Per-project intermediate/output dirs: sharing one folder made the apphost
+         embed the wrong assembly name (JsonShimCheck.exe launched DaySummaryTests.dll). -->
+    <BaseIntermediateOutputPath>obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <BaseOutputPath>bin\$(MSBuildProjectName)\</BaseOutputPath>
+  </PropertyGroup>
+</Project>

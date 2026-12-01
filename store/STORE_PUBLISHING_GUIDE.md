@@ -79,10 +79,10 @@ All required Microsoft Store visual assets have been pre-rendered and placed in 
   > FocusPulse is an ultra-lightweight, native Windows focus and productivity companion designed for creators, engineers, and professionals.
   > 
   > ✦ FEATURES:
-  > • 24/7 Zero-Overhead Tracking: Direct Win32 monitoring in under 18 MB RAM.
+  > • 24/7 Zero-Overhead Tracking: Direct Win32 monitoring with a decoupled background worker.
   > • Deep Work Coaching: Live 25m & 50m Pomodoro flow sprints with distraction defense.
   > • Dynamic Island HUD: Compact ambient capsule widget (Ctrl+M) that stays out of your way.
-  > • Decoupled Theming: Light & Dark modes paired with 6 vibrant color palettes (Electric Sapphire, Tokyo Violet, Pixel Emerald, Sunset Tangerine, Rose Quartz, Studio Slate).
+  > • Decoupled Theming: Light & Dark modes paired with 9 calm, low-chroma accent palettes (Calm Azure, Soft Iris, Moss, Amber Clay, Dusty Rose, Graphite, Pop Coral, Scholar Teal, Navy Steel).
   > • 100% Privacy-First: All metrics remain exclusively on your local PC. No cloud tracking, no telemetries, no accounts required.
 - **Search Keywords**: `focus`, `activity monitor`, `time tracking`, `pomodoro`, `productivity`, `deep work`, `screen time`.
 - **Privacy Policy URL**: Link to your GitHub repository or project privacy statement.

@@ -1,12 +1,12 @@
 ; Script generated for FocusPulse Microsoft Store Win32 Submission
 #define MyAppName "FocusPulse"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "2.0.0"
 #define MyAppPublisher "FocusPulse Studio"
 #define MyAppURL "https://github.com/FocusPulse/FocusPulse"
 #define MyAppExeName "FocusPulse.exe"
 
 [Setup]
-AppId={{8B315F9D-5B1E-4E6D-A2DC-9B057C952044}
+AppId={{8B315F9D-5B1E-4E6D-A2DC-9B057C952044}}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}

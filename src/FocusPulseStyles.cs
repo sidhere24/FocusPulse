@@ -96,6 +96,27 @@ namespace FocusPulse
             return b;
         }
 
+        public static Brush CreateCanvasBackground(bool isDark)
+        {
+            LinearGradientBrush g = new LinearGradientBrush();
+            g.StartPoint = new Point(0, 0);
+            g.EndPoint = new Point(1, 1);
+            if (isDark)
+            {
+                g.GradientStops.Add(new GradientStop(HexToColor("#101A30"), 0.0));
+                g.GradientStops.Add(new GradientStop(HexToColor("#080D18"), 0.5));
+                g.GradientStops.Add(new GradientStop(HexToColor("#0E1526"), 1.0));
+            }
+            else
+            {
+                g.GradientStops.Add(new GradientStop(HexToColor("#FFFFFF"), 0.0));
+                g.GradientStops.Add(new GradientStop(HexToColor("#F4F7FC"), 0.5));
+                g.GradientStops.Add(new GradientStop(HexToColor("#EAEFF6"), 1.0));
+            }
+            g.Freeze();
+            return g;
+        }
+
         public static Style CreateSlimScrollBarStyle(SurfaceTheme theme)
         {
             string thumbColor = theme.IsDark ? "#48FFFFFF" : "#38000000";
@@ -158,68 +179,101 @@ namespace FocusPulse
             new PaletteOption()
             {
                 Key = "Sapphire",
-                Name = "Electric Sapphire",
-                AccentColor = "#0A84FF",
-                AccentHover = "#38BDF8",
-                DarkFocusColor = "#30D158",
-                LightFocusColor = "#047857",
-                DarkDistractColor = "#FF453A",
-                LightDistractColor = "#BE123C"
+                Name = "Calm Azure",
+                AccentColor = "#4079C7",
+                AccentHover = "#5E93D8",
+                DarkFocusColor = "#4FB37E",
+                LightFocusColor = "#2F7D5B",
+                DarkDistractColor = "#E0705F",
+                LightDistractColor = "#B4463B"
             },
             new PaletteOption()
             {
                 Key = "Violet",
-                Name = "Tokyo Violet",
-                AccentColor = "#A855F7",
-                AccentHover = "#C084FC",
-                DarkFocusColor = "#34D399",
-                LightFocusColor = "#059669",
-                DarkDistractColor = "#FB7185",
-                LightDistractColor = "#BE123C"
+                Name = "Soft Iris",
+                AccentColor = "#7C6BC4",
+                AccentHover = "#9B8BD8",
+                DarkFocusColor = "#5CA98A",
+                LightFocusColor = "#2F7D5B",
+                DarkDistractColor = "#E08C9C",
+                LightDistractColor = "#B4463B"
             },
             new PaletteOption()
             {
                 Key = "Emerald",
-                Name = "Pixel Emerald",
-                AccentColor = "#10B981",
-                AccentHover = "#34D399",
-                DarkFocusColor = "#34D399",
-                LightFocusColor = "#047857",
-                DarkDistractColor = "#FB7185",
-                LightDistractColor = "#BE123C"
+                Name = "Moss",
+                AccentColor = "#3E8E6E",
+                AccentHover = "#5CA98A",
+                DarkFocusColor = "#6FB894",
+                LightFocusColor = "#2F7D5B",
+                DarkDistractColor = "#E08C9C",
+                LightDistractColor = "#B4463B"
             },
             new PaletteOption()
             {
                 Key = "Tangerine",
-                Name = "Sunset Tangerine",
-                AccentColor = "#F97316",
-                AccentHover = "#FB923C",
-                DarkFocusColor = "#10B981",
-                LightFocusColor = "#047857",
-                DarkDistractColor = "#F43F5E",
-                LightDistractColor = "#BE123C"
+                Name = "Amber Clay",
+                AccentColor = "#C2703F",
+                AccentHover = "#D98B5C",
+                DarkFocusColor = "#4FB37E",
+                LightFocusColor = "#2F7D5B",
+                DarkDistractColor = "#E0705F",
+                LightDistractColor = "#B4463B"
             },
             new PaletteOption()
             {
                 Key = "Rose",
-                Name = "Rose Quartz",
-                AccentColor = "#F43F5E",
-                AccentHover = "#FB7185",
-                DarkFocusColor = "#10B981",
-                LightFocusColor = "#047857",
-                DarkDistractColor = "#E11D48",
-                LightDistractColor = "#BE123C"
+                Name = "Dusty Rose",
+                AccentColor = "#B9546B",
+                AccentHover = "#CC7185",
+                DarkFocusColor = "#4FB37E",
+                LightFocusColor = "#2F7D5B",
+                DarkDistractColor = "#E0705F",
+                LightDistractColor = "#B4463B"
+            },
+            new PaletteOption()
+            {
+                Key = "NovaPop",
+                Name = "Pop Coral",
+                AccentColor = "#C2557F",
+                AccentHover = "#D4739A",
+                DarkFocusColor = "#4FB37E",
+                LightFocusColor = "#2F7D5B",
+                DarkDistractColor = "#E08C9C",
+                LightDistractColor = "#B4463B"
+            },
+            new PaletteOption()
+            {
+                Key = "StudyTeal",
+                Name = "Scholar Teal",
+                AccentColor = "#35857E",
+                AccentHover = "#4FA39B",
+                DarkFocusColor = "#6FB894",
+                LightFocusColor = "#2F7D5B",
+                DarkDistractColor = "#E08C9C",
+                LightDistractColor = "#B4463B"
+            },
+            new PaletteOption()
+            {
+                Key = "Executive",
+                Name = "Navy Steel",
+                AccentColor = "#3A5F9E",
+                AccentHover = "#527BB8",
+                DarkFocusColor = "#7FB894",
+                LightFocusColor = "#2F7D5B",
+                DarkDistractColor = "#E0705F",
+                LightDistractColor = "#B4463B"
             },
             new PaletteOption()
             {
                 Key = "Minimal",
-                Name = "Studio Slate",
-                AccentColor = "#64748B",
-                AccentHover = "#94A3B8",
-                DarkFocusColor = "#34D399",
-                LightFocusColor = "#047857",
-                DarkDistractColor = "#FB7185",
-                LightDistractColor = "#BE123C"
+                Name = "Graphite",
+                AccentColor = "#5A6473",
+                AccentHover = "#78828F",
+                DarkFocusColor = "#6FB894",
+                LightFocusColor = "#2F7D5B",
+                DarkDistractColor = "#E08C9C",
+                LightDistractColor = "#B4463B"
             }
         };
 
@@ -250,76 +304,76 @@ namespace FocusPulse
 
             if (isDark)
             {
-                theme.CanvasBg = Brush("#0A0E17");
-                theme.SurfaceCard = Brush("#121927");
-                theme.SurfaceCardHover = Brush("#1A2336");
-                theme.SurfaceElevated = Brush("#222E45");
-                theme.SurfaceElevatedHover = Brush("#2D3D5B");
-                theme.SurfaceActiveTab = Brush("#273550");
-                theme.HairlineBorder = Brush("#25334C");
-                theme.SubtleBorder = Brush("#161F2E");
+                theme.CanvasBg = Brush("#070B14");
+                theme.SurfaceCard = Brush("#111A2D");
+                theme.SurfaceCardHover = Brush("#182444");
+                theme.SurfaceElevated = Brush("#1C2B4A");
+                theme.SurfaceElevatedHover = Brush("#263A5F");
+                theme.SurfaceActiveTab = Brush("#223457");
+                theme.HairlineBorder = Brush("#2E4163");
+                theme.SubtleBorder = Brush("#1B2740");
                 theme.TextPrimary = Brush("#F8FAFC");
-                theme.TextSecondary = Brush("#94A3B8");
-                theme.TextMuted = Brush("#64748B");
+                theme.TextSecondary = Brush("#A3B2C8");
+                theme.TextMuted = Brush("#6E7E96");
 
                 theme.FocusBadgeText = Brush(pal.DarkFocusColor);
-                theme.FocusBadgeBg = Brush("#0C2618");
-                theme.FocusBadgeBorder = Brush("#15803D");
+                theme.FocusBadgeBg = Brush("#141E30");
+                theme.FocusBadgeBorder = Brush("#26354F");
 
                 theme.GeneralBadgeText = Brush(pal.AccentColor);
-                theme.GeneralBadgeBg = Brush("#162035");
-                theme.GeneralBadgeBorder = Brush(pal.AccentColor);
+                theme.GeneralBadgeBg = Brush("#141E30");
+                theme.GeneralBadgeBorder = Brush("#26354F");
 
                 theme.DistractBadgeText = Brush(pal.DarkDistractColor);
-                theme.DistractBadgeBg = Brush("#331215");
-                theme.DistractBadgeBorder = Brush("#991B1B");
+                theme.DistractBadgeBg = Brush("#141E30");
+                theme.DistractBadgeBorder = Brush("#26354F");
 
-                theme.AmberBadgeText = Brush("#FBBF24");
-                theme.AmberBadgeBg = Brush("#33200B");
+                theme.AmberBadgeText = Brush("#C9A24A");
+                theme.AmberBadgeBg = Brush("#141E30");
 
-                theme.VioletBadgeText = Brush("#C084FC");
+                theme.VioletBadgeText = Brush("#9B8BD8");
                 theme.VioletBadgeBg = Brush("#2B1545");
 
-                theme.SwatchCanvas = "#0A0E17";
-                theme.SwatchCard = "#121927";
-                theme.SwatchBorder = "#25334C";
+                theme.SwatchCanvas = "#070B14";
+                theme.SwatchCard = "#10182A";
+                theme.SwatchBorder = "#2C3A59";
                 theme.SwatchAccent = pal.AccentColor;
             }
             else
             {
-                theme.CanvasBg = Brush("#F8FAFC");
+                theme.CanvasBg = Brush("#F5F8FC");
                 theme.SurfaceCard = Brush("#FFFFFF");
-                theme.SurfaceCardHover = Brush("#F1F5F9");
-                theme.SurfaceElevated = Brush("#E2E8F0");
-                theme.SurfaceElevatedHover = Brush("#CBD5E1");
+                theme.SurfaceCardHover = Brush("#F2F5FA");
+                theme.SurfaceElevated = Brush("#E6EAF2");
+                theme.SurfaceElevatedHover = Brush("#D9E0EA");
                 theme.SurfaceActiveTab = Brush("#FFFFFF");
-                theme.HairlineBorder = Brush("#E2E8F0");
-                theme.SubtleBorder = Brush("#F1F5F9");
-                theme.TextPrimary = Brush("#0F172A");
-                theme.TextSecondary = Brush("#475569");
-                theme.TextMuted = Brush("#94A3B8");
+                theme.HairlineBorder = Brush("#D9E1EB");
+                theme.SubtleBorder = Brush("#EDF1F7");
+                theme.TextPrimary = Brush("#0B1220");
+                theme.TextSecondary = Brush("#3F4D63");
+                theme.TextMuted = Brush("#7D8CA3");
 
                 theme.FocusBadgeText = Brush(pal.LightFocusColor);
-                theme.FocusBadgeBg = Brush("#ECFDF5");
-                theme.FocusBadgeBorder = Brush("#A7F3D0");
+                theme.FocusBadgeBg = Brush("#F1F4F8");
+                theme.FocusBadgeBorder = Brush("#E1E7EF");
 
                 theme.GeneralBadgeText = Brush(pal.AccentColor);
-                theme.GeneralBadgeBg = Brush("#F0F9FF");
-                theme.GeneralBadgeBorder = Brush("#BAE6FD");
+                theme.GeneralBadgeBg = Brush("#F1F4F8");
+                theme.GeneralBadgeBorder = Brush("#E1E7EF");
 
                 theme.DistractBadgeText = Brush(pal.LightDistractColor);
-                theme.DistractBadgeBg = Brush("#FFF1F2");
-                theme.DistractBadgeBorder = Brush("#FECDD3");
+                theme.DistractBadgeBg = Brush("#F1F4F8");
+                theme.DistractBadgeBorder = Brush("#E1E7EF");
 
-                theme.AmberBadgeText = Brush("#B45309");
+                theme.AmberBadgeText = Brush("#96690F");
                 theme.AmberBadgeBg = Brush("#FFFBEB");
 
                 theme.VioletBadgeText = Brush("#6D28D9");
                 theme.VioletBadgeBg = Brush("#F5F3FF");
 
-                theme.SwatchCanvas = "#F8FAFC";
+                theme.SwatchCanvas = "#F5F8FC";
                 theme.SwatchCard = "#FFFFFF";
-                theme.SwatchBorder = "#E2E8F0";
+                theme.SwatchBorder = "#DCE5EF";
                 theme.SwatchAccent = pal.AccentColor;
             }
 
@@ -359,6 +413,18 @@ namespace FocusPulse
             {
                 pal = "Rose";
             }
+            else if (key.IndexOf("Nova", StringComparison.OrdinalIgnoreCase) >= 0 || key.IndexOf("Pop", StringComparison.OrdinalIgnoreCase) >= 0 || key.IndexOf("Pink", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                pal = "NovaPop";
+            }
+            else if (key.IndexOf("Study", StringComparison.OrdinalIgnoreCase) >= 0 || key.IndexOf("Teal", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                pal = "StudyTeal";
+            }
+            else if (key.IndexOf("Executive", StringComparison.OrdinalIgnoreCase) >= 0 || key.IndexOf("Azure", StringComparison.OrdinalIgnoreCase) >= 0 || key.IndexOf("Corp", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                pal = "Executive";
+            }
             else if (key.IndexOf("Minimal", StringComparison.OrdinalIgnoreCase) >= 0 || key.IndexOf("Mono", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 pal = "Minimal";
@@ -376,14 +442,14 @@ namespace FocusPulse
 
         public static readonly string[] SwatchPalette = new string[]
         {
-            "#38BDF8", // Sky
-            "#10B981", // Emerald
-            "#F97316", // Orange
-            "#A855F7", // Purple
-            "#14B8A6", // Teal
-            "#F59E0B", // Amber
-            "#F43F5E", // Rose
-            "#6366F1"  // Indigo
+            "#4A8AC6", // Azure
+            "#3E8E6E", // Moss
+            "#C2703F", // Clay
+            "#7C6BC4", // Iris
+            "#35857E", // Teal
+            "#A8894A", // Sand
+            "#B9546B", // Rose
+            "#5A6473"  // Graphite
         };
 
         public static string GetSwatch(int index)
@@ -399,48 +465,89 @@ namespace FocusPulse
             return theme.DistractBadgeText;
         }
 
+        // Restrained monochrome glyph vocabulary - no emoji, no per-app color.
         public static string GetAppGlyph(string friendlyName)
         {
-            if (string.IsNullOrEmpty(friendlyName)) return "◆";
+            if (string.IsNullOrEmpty(friendlyName)) return "\u25CB";
             string clean = friendlyName.Trim();
-            if (clean.IndexOf("Antigravity", StringComparison.OrdinalIgnoreCase) >= 0) return "✦";
-            if (clean.IndexOf("YouTube", StringComparison.OrdinalIgnoreCase) >= 0) return "▶";
-            if (clean.IndexOf("Reddit", StringComparison.OrdinalIgnoreCase) >= 0) return "💬";
-            if (clean.IndexOf("GitHub", StringComparison.OrdinalIgnoreCase) >= 0 || clean.IndexOf("GitLab", StringComparison.OrdinalIgnoreCase) >= 0) return "⚡";
-            if (clean.IndexOf("Stack Overflow", StringComparison.OrdinalIgnoreCase) >= 0) return "💡";
-            if (clean.IndexOf("ChatGPT", StringComparison.OrdinalIgnoreCase) >= 0 || clean.IndexOf("Claude", StringComparison.OrdinalIgnoreCase) >= 0 || clean.IndexOf("Gemini", StringComparison.OrdinalIgnoreCase) >= 0) return "✦";
-            if (clean.IndexOf("Wikipedia", StringComparison.OrdinalIgnoreCase) >= 0 || clean.IndexOf("Study", StringComparison.OrdinalIgnoreCase) >= 0 || clean.IndexOf("Research", StringComparison.OrdinalIgnoreCase) >= 0 || clean.IndexOf("Course", StringComparison.OrdinalIgnoreCase) >= 0) return "📚";
-            if (clean.IndexOf("Google Workspace", StringComparison.OrdinalIgnoreCase) >= 0 || clean.IndexOf("Docs", StringComparison.OrdinalIgnoreCase) >= 0) return "📄";
-            if (clean.IndexOf("Visual Studio Code", StringComparison.OrdinalIgnoreCase) >= 0 || clean.IndexOf("Code", StringComparison.OrdinalIgnoreCase) >= 0) return "⌥";
-            if (clean.IndexOf("Cursor", StringComparison.OrdinalIgnoreCase) >= 0) return "✦";
-            if (clean.IndexOf("Windsurf", StringComparison.OrdinalIgnoreCase) >= 0) return "🏄";
-            if (clean.IndexOf("Chrome", StringComparison.OrdinalIgnoreCase) >= 0) return "🌐";
-            if (clean.IndexOf("Edge", StringComparison.OrdinalIgnoreCase) >= 0) return "🌊";
-            if (clean.IndexOf("Brave", StringComparison.OrdinalIgnoreCase) >= 0) return "🦁";
-            if (clean.IndexOf("Firefox", StringComparison.OrdinalIgnoreCase) >= 0) return "🦊";
-            if (clean.IndexOf("Terminal", StringComparison.OrdinalIgnoreCase) >= 0 || clean.IndexOf("PowerShell", StringComparison.OrdinalIgnoreCase) >= 0) return "❯";
-            if (clean.IndexOf("Notion", StringComparison.OrdinalIgnoreCase) >= 0) return "📝";
-            if (clean.IndexOf("Obsidian", StringComparison.OrdinalIgnoreCase) >= 0) return "💎";
-            if (clean.IndexOf("Figma", StringComparison.OrdinalIgnoreCase) >= 0) return "🎨";
-            if (clean.IndexOf("Discord", StringComparison.OrdinalIgnoreCase) >= 0) return "💬";
-            if (clean.IndexOf("Slack", StringComparison.OrdinalIgnoreCase) >= 0) return "🗯";
-            if (clean.IndexOf("Teams", StringComparison.OrdinalIgnoreCase) >= 0) return "👥";
-            if (clean.IndexOf("Spotify", StringComparison.OrdinalIgnoreCase) >= 0) return "🎵";
-            if (clean.IndexOf("Steam", StringComparison.OrdinalIgnoreCase) >= 0) return "🎮";
-            if (clean.IndexOf("Explorer", StringComparison.OrdinalIgnoreCase) >= 0) return "📁";
-            if (clean.IndexOf("LinkedIn", StringComparison.OrdinalIgnoreCase) >= 0) return "💼";
-            if (clean.IndexOf("ONLYOFFICE", StringComparison.OrdinalIgnoreCase) >= 0 || clean.IndexOf("Office", StringComparison.OrdinalIgnoreCase) >= 0) return "📄";
-            if (clean.IndexOf("Snipping", StringComparison.OrdinalIgnoreCase) >= 0) return "✂";
-            if (clean.IndexOf("Store", StringComparison.OrdinalIgnoreCase) >= 0) return "🛍";
-            if (clean.IndexOf("WhatsApp", StringComparison.OrdinalIgnoreCase) >= 0) return "💬";
-            if (clean.IndexOf("Postman", StringComparison.OrdinalIgnoreCase) >= 0) return "🚀";
-            if (clean.IndexOf("OpenCode", StringComparison.OrdinalIgnoreCase) >= 0) return "⌥";
-            if (clean.IndexOf("Twitter", StringComparison.OrdinalIgnoreCase) >= 0 || clean == "X" || clean.StartsWith("X ")) return "𝕏";
+
+            if (clean.IndexOf("Terminal", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("PowerShell", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Command Prompt", StringComparison.OrdinalIgnoreCase) >= 0) return "\u25B8";
+
+            if (clean.IndexOf("YouTube", StringComparison.OrdinalIgnoreCase) >= 0) return "\u25B6";
+
+            if (clean.IndexOf("Reddit", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Discord", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Slack", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Teams", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("WhatsApp", StringComparison.OrdinalIgnoreCase) >= 0) return "\u25A2";
+
+            if (clean.IndexOf("Spotify", StringComparison.OrdinalIgnoreCase) >= 0) return "\u266A";
+            if (clean.IndexOf("Steam", StringComparison.OrdinalIgnoreCase) >= 0) return "\u25A3";
+
+            if (clean.IndexOf("Explorer", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Finder", StringComparison.OrdinalIgnoreCase) >= 0) return "\u25A1";
+
+            if (clean.IndexOf("Notion", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Obsidian", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Wikipedia", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Study", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Research", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Course", StringComparison.OrdinalIgnoreCase) >= 0) return "\u25A4";
+
+            if (clean.IndexOf("Google Workspace", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Docs", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("ONLYOFFICE", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Office", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Excel", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Word", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Store", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Snipping", StringComparison.OrdinalIgnoreCase) >= 0) return "\u25A5";
+
+            if (clean.IndexOf("Chrome", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Edge", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Brave", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Firefox", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Safari", StringComparison.OrdinalIgnoreCase) >= 0) return "\u25CB";
+
+            if (clean.IndexOf("Figma", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Blender", StringComparison.OrdinalIgnoreCase) >= 0) return "\u25D0";
+
+            if (clean.IndexOf("LinkedIn", StringComparison.OrdinalIgnoreCase) >= 0) return "\u25AA";
+
+            if (clean.IndexOf("Postman", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("GitHub", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("GitLab", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Stack Overflow", StringComparison.OrdinalIgnoreCase) >= 0) return "\u25C6";
+
+            if (clean.IndexOf("Visual Studio Code", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Cursor", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Windsurf", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Antigravity", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("OpenCode", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("IntelliJ", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("PyCharm", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Sublime", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Notepad", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Code", StringComparison.OrdinalIgnoreCase) >= 0) return "\u25AD";
+
+            if (clean.IndexOf("ChatGPT", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Claude", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                clean.IndexOf("Gemini", StringComparison.OrdinalIgnoreCase) >= 0) return "\u25C7";
+
+            if (clean.IndexOf("Twitter", StringComparison.OrdinalIgnoreCase) >= 0 || clean == "X" || clean.StartsWith("X ")) return "\u2715";
+
             if (clean.Length > 0)
             {
                 return clean.Substring(0, 1).ToUpper();
             }
-            return "◆";
+            return "\u25CB";
+        }
+
+        public static string ColorToHex(Color color)
+        {
+            return string.Format("#{0:X2}{1:X2}{2:X2}", color.R, color.G, color.B);
         }
 
         public static System.Drawing.Icon CreateFallbackIcon()
@@ -480,11 +587,11 @@ namespace FocusPulse
                         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                         g.Clear(System.Drawing.Color.Transparent);
 
-                        using (System.Drawing.SolidBrush bg = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 14, 18, 28)))
+                        using (System.Drawing.SolidBrush bg = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 10, 14, 26)))
                         {
                             g.FillEllipse(bg, 1, 1, 30, 30);
                         }
-                        using (System.Drawing.Pen borderPen = new System.Drawing.Pen(System.Drawing.Color.FromArgb(255, 56, 189, 248), 2.0f))
+                        using (System.Drawing.Pen borderPen = new System.Drawing.Pen(System.Drawing.Color.FromArgb(255, 10, 132, 255), 2.0f))
                         {
                             g.DrawEllipse(borderPen, 1, 1, 30, 30);
                         }
@@ -500,7 +607,7 @@ namespace FocusPulse
                         pts[6] = new System.Drawing.PointF(cx - r, cy);
                         pts[7] = new System.Drawing.PointF(cx - ir, cy - ir);
 
-                        using (System.Drawing.SolidBrush starBrush = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 16, 185, 129)))
+                        using (System.Drawing.SolidBrush starBrush = new System.Drawing.SolidBrush(System.Drawing.Color.FromArgb(255, 255, 255, 255)))
                         {
                             g.FillPolygon(starBrush, pts);
                         }

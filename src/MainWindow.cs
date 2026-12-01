@@ -10,6 +10,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Effects;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using System.Windows.Interop;
@@ -32,9 +33,8 @@ namespace FocusPulse
 
         // UI State
         private bool _isMiniMode = false;
-        private bool _isNodeConnected = false;
         private int _uiTickCounter = 0;
-        private int _currentTabIndex = 0; // 0: Overview, 1: Focus, 2: Timeline, 3: Settings
+        private int _currentTabIndex = 0; // 0: Overview, 1: Focus, 2: Timeline, 3: Reports, 4: Settings
         private string _activeCategoryFilter = "All";
         private string _activeSearchQuery = "";
 
@@ -47,15 +47,22 @@ namespace FocusPulse
         private Grid _overviewTabView;
         private Grid _focusTabView;
         private Grid _timelineTabView;
+        private Grid _reportsTabView;
         private Grid _settingsTabView;
+        private Grid _tabViewport;
+
+        // Motion state
+        private bool _pomodoroPulsing;
 
         private Border _tabBtnOverview;
         private Border _tabBtnFocus;
         private Border _tabBtnTimeline;
+        private Border _tabBtnReports;
         private Border _tabBtnSettings;
         private TextBlock _tabTxtOverview;
         private TextBlock _tabTxtFocus;
         private TextBlock _tabTxtTimeline;
+        private TextBlock _tabTxtReports;
         private TextBlock _tabTxtSettings;
 
         // Header controls
@@ -66,8 +73,7 @@ namespace FocusPulse
         private TextBlock _pauseIconText;
 
         // Hero Card (Overview Tab)
-        private TextBlock _heroAvatarGlyph;
-        private Border _heroAvatarBorder;
+        private RingGauge _heroRingGauge;
         private TextBlock _heroAppName;
         private TextBlock _heroWindowTitle;
         private TextBlock _heroSessionTimer;
@@ -141,6 +147,22 @@ namespace FocusPulse
         private TextBlock _weeklyStreakBadgeText;
         private Grid _weeklyBarsGrid;
 
+        // Weekly / Monthly Dashboard Controls
+        private int _dashboardDays = 7;
+        private TextBlock _dashboardPeriodText;
+        private TextBlock _dashboardTotalText;
+        private TextBlock _dashboardFocusText;
+        private TextBlock _dashboardAvgText;
+        private TextBlock _dashboardBestText;
+        private TextBlock _dashboardGoalText;
+        private TextBlock _dashboardScoreText;
+        private Grid _dashboardBarsGrid;
+        private StackPanel _dashboardDaysStack;
+        private Border _dashboardWeeklyBtn;
+        private Border _dashboardMonthlyBtn;
+
+        // Reports Tab Controls
+        private TextBlock _reportsStreakBadgeText;
         // Settings Tab Controls
         private TextBlock _settingsWindowModeText;
         private TextBlock _settingsWindowSizeText;
@@ -150,6 +172,8 @@ namespace FocusPulse
         private Border _togglePinKnob;
         private Border _toggleTaskbarSwitch;
         private Border _toggleTaskbarKnob;
+        private Border _togglePrivacySwitch;
+        private Border _togglePrivacyKnob;
 
         // Footer
         private TextBlock _footerStatusPill;
@@ -181,11 +205,11 @@ namespace FocusPulse
             }
             _theme = FocusPulseStyles.ResolveTheme(_config.IsDarkMode, _config.AccentPalette);
             _config.ThemeName = _theme.Key;
+            ActivityEngine.CurrentAccentHex = FocusPulseStyles.ColorToHex(_theme.BrandAccent.Color);
             _activeCategoryFilter = !string.IsNullOrEmpty(_config.AppCategoryFilter) ? _config.AppCategoryFilter : "All";
 
             _engine = new ActivityEngine(_config.IdleTimeoutSeconds, _config.DailyGoalHours, _config.BreakReminderMinutes);
-            _engine.IsPrivacyShield = false;
-            _config.IsPrivacyShieldActive = false;
+            _engine.IsPrivacyShield = _config.IsPrivacyShieldActive;
             _engine.ActiveProjectWorkspace = _config.ActiveProjectWorkspace;
             _engine.PomodoroWorkMinutes = _config.PomodoroWorkMinutes > 0 ? _config.PomodoroWorkMinutes : 25;
             _engine.PomodoroBreakMinutes = _config.PomodoroBreakMinutes > 0 ? _config.PomodoroBreakMinutes : 5;
@@ -239,53 +263,46 @@ namespace FocusPulse
             else
             {
                 this.MinWidth = 340;
-                this.MinHeight = 520;
+                this.MinHeight = 480;
                 this.MaxWidth = 1000;
                 this.MaxHeight = 1400;
             }
             this.ShowInTaskbar = _config.ShowInTaskbar;
             this.FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI, Inter, -apple-system, sans-serif");
 
-            // Attach multi-res native icon to WPF Window for Alt-Tab / Task Switcher
+            // Attach multi-res native icon to WPF Window for Alt-Tab / Task Switcher.
+            // Prefer the exe-embedded icon (always present via /win32icon) so the
+            // taskbar icon shows even when the .ico file was moved/renamed.
             try
             {
-                string iconPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FocusPulse.ico");
-                if (!System.IO.File.Exists(iconPath))
+                string exePath = System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName;
+                if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
                 {
-                    iconPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "src", "FocusPulse.ico");
-                }
-                if (System.IO.File.Exists(iconPath))
-                {
-                    this.Icon = BitmapFrame.Create(new Uri(System.IO.Path.GetFullPath(iconPath)), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-                }
-                else
-                {
-                    string exePath = System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName;
-                    if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+                    using (System.Drawing.Icon sysIcon = System.Drawing.Icon.ExtractAssociatedIcon(exePath))
                     {
-                        using (System.Drawing.Icon sysIcon = System.Drawing.Icon.ExtractAssociatedIcon(exePath))
+                        if (sysIcon != null)
                         {
-                            if (sysIcon != null)
-                            {
-                                using (System.Drawing.Bitmap bmp = sysIcon.ToBitmap())
-                                {
-                                    IntPtr hBmp = bmp.GetHbitmap();
-                                    try
-                                    {
-                                        this.Icon = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(
-                                            hBmp, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                                    }
-                                    finally
-                                    {
-                                        NativeMethods.DeleteObject(hBmp);
-                                    }
-                                }
-                            }
+                            this.Icon = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(
+                                sysIcon.Handle,
+                                Int32Rect.Empty,
+                                BitmapSizeOptions.FromEmptyOptions());
                         }
                     }
                 }
+                if (this.Icon == null)
+                {
+                    string iconPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FocusPulse.ico");
+                    if (!System.IO.File.Exists(iconPath))
+                    {
+                        iconPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "src", "FocusPulse.ico");
+                    }
+                    if (System.IO.File.Exists(iconPath))
+                    {
+                        this.Icon = BitmapFrame.Create(new Uri(System.IO.Path.GetFullPath(iconPath)), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                    }
+                }
             }
-            catch { }
+            catch (Exception ex) { ActivityEngine.LogException("WindowIcon", ex); }
 
             this.Topmost = _config.AlwaysOnTop;
             this.Opacity = (_config.Opacity >= 0.4 && _config.Opacity <= 1.0) ? _config.Opacity : 0.95;
@@ -313,6 +330,7 @@ namespace FocusPulse
                     else if (e.Key == Key.D2) { NavigateToTab(1); e.Handled = true; }
                     else if (e.Key == Key.D3) { NavigateToTab(2); e.Handled = true; }
                     else if (e.Key == Key.D4) { NavigateToTab(3); e.Handled = true; }
+                     else if (e.Key == Key.D5) { NavigateToTab(4); e.Handled = true; }
                     else if (e.Key == Key.M) { ToggleDisplayMode(); e.Handled = true; }
                     else if (e.Key == Key.P) { ToggleAlwaysOnTop(); e.Handled = true; }
                     else if (e.Key == Key.F && _appSearchBox != null) { _appSearchBox.Focus(); e.Handled = true; }
@@ -340,7 +358,7 @@ namespace FocusPulse
                     }
 
                     // Avoid initiating window drag when clicking on textboxes or interactive controls
-                    if (!(e.OriginalSource is TextBox))
+                    if (!(e.OriginalSource is TextBox) && !IsInteractiveElement((DependencyObject)e.OriginalSource))
                     {
                         this.DragMove();
                     }
@@ -359,25 +377,54 @@ namespace FocusPulse
                         source.AddHook(WndProcHook);
                     }
 
-                    // Send high-res Win32 icon directly to HWND for Taskbar and Alt+Tab
-                    string iconPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FocusPulse.ico");
-                    if (!System.IO.File.Exists(iconPath))
+                    // Native DWM chrome: rounded corners + dark-mode caption.
+                    // (Blur-behind was tried and reverted — it flatted the light theme into a grey film.)
+                    try
                     {
-                        iconPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "src", "FocusPulse.ico");
+                        int useImmersiveDarkMode = _theme.IsDark ? 1 : 0;
+                        NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DWMWA_USE_IMMERSIVE_DARK_MODE, ref useImmersiveDarkMode, sizeof(int));
+
+                        int rounded = NativeMethods.DWMWCP_ROUND;
+                        NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE, ref rounded, sizeof(int));
                     }
-                    if (System.IO.File.Exists(iconPath))
+                    catch (Exception ex) { ActivityEngine.LogException("DwmChrome", ex); }
+
+                    // Send high-res Win32 icon directly to HWND for Taskbar and Alt+Tab
+                    string exePath = System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName;
+                    bool iconSent = false;
+                    if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
                     {
-                        using (System.Drawing.Icon bigIcon = new System.Drawing.Icon(iconPath, 48, 48))
+                        using (System.Drawing.Icon exeIcon = System.Drawing.Icon.ExtractAssociatedIcon(exePath))
                         {
-                            NativeMethods.SendMessage(hwnd, (uint)NativeMethods.WM_SETICON, (IntPtr)NativeMethods.ICON_BIG, bigIcon.Handle);
+                            if (exeIcon != null)
+                            {
+                                NativeMethods.SendMessage(hwnd, (uint)NativeMethods.WM_SETICON, (IntPtr)NativeMethods.ICON_BIG, exeIcon.Handle);
+                                NativeMethods.SendMessage(hwnd, (uint)NativeMethods.WM_SETICON, (IntPtr)NativeMethods.ICON_SMALL, exeIcon.Handle);
+                                iconSent = true;
+                            }
                         }
-                        using (System.Drawing.Icon smIcon = new System.Drawing.Icon(iconPath, 16, 16))
+                    }
+                    if (!iconSent)
+                    {
+                        string iconPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FocusPulse.ico");
+                        if (!System.IO.File.Exists(iconPath))
                         {
-                            NativeMethods.SendMessage(hwnd, (uint)NativeMethods.WM_SETICON, (IntPtr)NativeMethods.ICON_SMALL, smIcon.Handle);
+                            iconPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "src", "FocusPulse.ico");
+                        }
+                        if (System.IO.File.Exists(iconPath))
+                        {
+                            using (System.Drawing.Icon bigIcon = new System.Drawing.Icon(iconPath, 32, 32))
+                            {
+                                NativeMethods.SendMessage(hwnd, (uint)NativeMethods.WM_SETICON, (IntPtr)NativeMethods.ICON_BIG, bigIcon.Handle);
+                            }
+                            using (System.Drawing.Icon smIcon = new System.Drawing.Icon(iconPath, 16, 16))
+                            {
+                                NativeMethods.SendMessage(hwnd, (uint)NativeMethods.WM_SETICON, (IntPtr)NativeMethods.ICON_SMALL, smIcon.Handle);
+                            }
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex) { ActivityEngine.LogException("WindowIconHwnd", ex); }
             };
 
             this.SizeChanged += delegate
@@ -419,12 +466,12 @@ namespace FocusPulse
             this.Content = rootWrapper;
 
             _mainShellBorder = new Border();
-            _mainShellBorder.Background = _theme.CanvasBg;
+            _mainShellBorder.Background = FocusPulseStyles.CreateCanvasBackground(_theme.IsDark);
             _mainShellBorder.BorderBrush = _theme.HairlineBorder;
             _mainShellBorder.BorderThickness = new Thickness(1);
-            _mainShellBorder.CornerRadius = new CornerRadius(16);
-            _mainShellBorder.Padding = new Thickness(14);
-            _mainShellBorder.Margin = new Thickness(10); // Breathing room for soft floating drop shadow
+            _mainShellBorder.CornerRadius = new CornerRadius(20);
+            _mainShellBorder.Padding = new Thickness(16);
+            _mainShellBorder.Margin = new Thickness(12); // Breathing room for soft floating drop shadow
 
             DropShadowEffect shadow = new DropShadowEffect();
             shadow.Color = Colors.Black;
@@ -464,7 +511,7 @@ namespace FocusPulse
                 this.Resources[typeof(ScrollBar)] = slimScroll;
             }
 
-            _mainShellBorder.Background = _theme.CanvasBg;
+            _mainShellBorder.Background = FocusPulseStyles.CreateCanvasBackground(_theme.IsDark);
             _mainShellBorder.BorderBrush = _theme.HairlineBorder;
 
             DropShadowEffect shadow = (DropShadowEffect)_mainShellBorder.Effect;
@@ -511,7 +558,7 @@ namespace FocusPulse
             commandBar.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
             commandBar.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
 
-            // Brand Mark with Glowing Live Pulse Dot & PRO Tag
+            // Brand Mark with Glowing Live Pulse Dot
             StackPanel brandStack = new StackPanel() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             
             _headerLiveDot = new Ellipse()
@@ -535,7 +582,7 @@ namespace FocusPulse
             };
             TextBlock brandGlyph = new TextBlock()
             {
-                Text = "⚡",
+                Text = "◆",
                 FontSize = 12,
                 FontWeight = FontWeights.Bold,
                 Foreground = FocusPulseStyles.Brush("#0F172A"),
@@ -555,24 +602,6 @@ namespace FocusPulse
                 Margin = new Thickness(0, 0, 5, 0)
             };
             brandStack.Children.Add(brandLabel);
-
-            Border proBadge = new Border()
-            {
-                Background = _theme.FocusBadgeBg,
-                BorderBrush = _theme.FocusBadgeBorder,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(5),
-                Padding = new Thickness(5, 1, 5, 1),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            proBadge.Child = new TextBlock()
-            {
-                Text = "PRO",
-                FontSize = 7.5,
-                FontWeight = FontWeights.ExtraBold,
-                Foreground = _theme.FocusBadgeText
-            };
-            brandStack.Children.Add(proBadge);
 
             Grid.SetColumn(brandStack, 0);
             commandBar.Children.Add(brandStack);
@@ -609,7 +638,7 @@ namespace FocusPulse
                 _pauseIconText.Foreground = _engine.IsPaused ? _theme.AmberBadgeText : _theme.TextSecondary;
             });
 
-            Border pinBtn = CreateMicroIconButton(this.Topmost ? "📌" : "🪟", this.Topmost ? "Always on Top (Click for Normal Window)" : "Normal Window (Behind active apps)", out _pinIconText, delegate
+            Border pinBtn = CreateMicroIconButton(this.Topmost ? "△" : "▢", this.Topmost ? "Always on Top (Click for Normal Window)" : "Normal Window (Behind active apps)", out _pinIconText, delegate
             {
                 ToggleAlwaysOnTop();
             });
@@ -639,27 +668,31 @@ namespace FocusPulse
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(11),
                 Padding = new Thickness(3),
-                Margin = new Thickness(0, 9, 0, 11)
+                Margin = new Thickness(0, 10, 0, 12)
             };
             Grid navGrid = new Grid();
             navGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
             navGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
             navGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
             navGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
+            navGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
 
-            _tabBtnOverview = CreateSegmentTab("📊 Overview", true, out _tabTxtOverview, delegate { NavigateToTab(0); });
-            _tabBtnFocus = CreateSegmentTab("⏱ Flow", false, out _tabTxtFocus, delegate { NavigateToTab(1); });
-            _tabBtnTimeline = CreateSegmentTab("📈 Cadence", false, out _tabTxtTimeline, delegate { NavigateToTab(2); });
-            _tabBtnSettings = CreateSegmentTab("⚙️ Settings", false, out _tabTxtSettings, delegate { NavigateToTab(3); });
+            _tabBtnOverview = CreateSegmentTab("▣ Overview", true, out _tabTxtOverview, delegate { NavigateToTab(0); });
+            _tabBtnFocus = CreateSegmentTab("◷ Focus", false, out _tabTxtFocus, delegate { NavigateToTab(1); });
+            _tabBtnTimeline = CreateSegmentTab("▤ Timeline", false, out _tabTxtTimeline, delegate { NavigateToTab(2); });
+            _tabBtnReports = CreateSegmentTab("▦ Reports", false, out _tabTxtReports, delegate { NavigateToTab(3); });
+            _tabBtnSettings = CreateSegmentTab("⚙ Settings", false, out _tabTxtSettings, delegate { NavigateToTab(4); });
 
             Grid.SetColumn(_tabBtnOverview, 0);
             Grid.SetColumn(_tabBtnFocus, 1);
             Grid.SetColumn(_tabBtnTimeline, 2);
-            Grid.SetColumn(_tabBtnSettings, 3);
+            Grid.SetColumn(_tabBtnReports, 3);
+            Grid.SetColumn(_tabBtnSettings, 4);
 
             navGrid.Children.Add(_tabBtnOverview);
             navGrid.Children.Add(_tabBtnFocus);
             navGrid.Children.Add(_tabBtnTimeline);
+            navGrid.Children.Add(_tabBtnReports);
             navGrid.Children.Add(_tabBtnSettings);
             navCapsule.Child = navGrid;
 
@@ -672,12 +705,15 @@ namespace FocusPulse
             _overviewTabView = BuildOverviewView();
             _focusTabView = BuildFocusView();
             _timelineTabView = BuildTimelineView();
+            _reportsTabView = BuildReportsView();
             _settingsTabView = BuildSettingsView();
 
             viewport.Children.Add(_overviewTabView);
             viewport.Children.Add(_focusTabView);
             viewport.Children.Add(_timelineTabView);
+            viewport.Children.Add(_reportsTabView);
             viewport.Children.Add(_settingsTabView);
+            _tabViewport = viewport;
 
             NavigateToTab(_currentTabIndex);
 
@@ -693,7 +729,7 @@ namespace FocusPulse
 
             _footerStatusPill = new TextBlock()
             {
-                Text = "🔒 100% Offline & Private",
+                Text = "100% Offline & Private",
                 FontSize = 9,
                 Foreground = _theme.TextMuted,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -776,36 +812,25 @@ namespace FocusPulse
             heroGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
             heroGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
 
-            _heroAvatarBorder = new Border()
+            _heroRingGauge = new RingGauge()
             {
-                Width = 40,
-                Height = 40,
-                CornerRadius = new CornerRadius(10),
-                Background = _theme.SurfaceElevated,
-                BorderBrush = _theme.HairlineBorder,
-                BorderThickness = new Thickness(1),
-                Margin = new Thickness(0, 0, 11, 0),
-                VerticalAlignment = VerticalAlignment.Center
+                ActiveColor = _theme.BrandAccent.Color,
+                FocusColor = _theme.FocusBadgeText.Color,
+                GoalColor = _theme.AmberBadgeText.Color,
+                TrackColor = _theme.SurfaceElevated.Color,
+                ScoreColor = _theme.TextPrimary.Color,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 12, 0)
             };
-            _heroAvatarGlyph = new TextBlock()
-            {
-                Text = "✦",
-                FontSize = 18,
-                FontWeight = FontWeights.Bold,
-                Foreground = _theme.BrandAccent,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            _heroAvatarBorder.Child = _heroAvatarGlyph;
-            Grid.SetColumn(_heroAvatarBorder, 0);
-            heroGrid.Children.Add(_heroAvatarBorder);
+            Grid.SetColumn(_heroRingGauge, 0);
+            heroGrid.Children.Add(_heroRingGauge);
 
             StackPanel centerMeta = new StackPanel() { VerticalAlignment = VerticalAlignment.Center };
             _heroAppName = new TextBlock()
             {
-                Text = "Google Antigravity IDE",
-                FontSize = 13.5,
-                FontWeight = FontWeights.Bold,
+                Text = "No app active",
+                FontSize = 15,
+                FontWeight = FontWeights.DemiBold,
                 Foreground = _theme.TextPrimary,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
@@ -874,7 +899,7 @@ namespace FocusPulse
             };
             _heroStatusBadge = new TextBlock()
             {
-                Text = "🟢 Active",
+                Text = "● Active",
                 FontSize = 8.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _theme.FocusBadgeText
@@ -897,15 +922,15 @@ namespace FocusPulse
             metricsRow.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(6) });
             metricsRow.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
 
-            Border cardActive = CreateMetricTile("⏱ ACTIVE", "0m", _theme.FocusBadgeText, out _metricActiveText);
+            Border cardActive = CreateMetricTile("◷ ACTIVE", "0m", _theme.FocusBadgeText, out _metricActiveText);
             Grid.SetColumn(cardActive, 0);
             metricsRow.Children.Add(cardActive);
 
-            Border cardFocus = CreateMetricTile("🎯 FOCUS", "0m", _theme.BrandAccent, out _metricFocusText);
+            Border cardFocus = CreateMetricTile("◎ FOCUS", "0m", _theme.BrandAccent, out _metricFocusText);
             Grid.SetColumn(cardFocus, 2);
             metricsRow.Children.Add(cardFocus);
 
-            Border cardIdle = CreateMetricTile("☕ REST / AWAY", "0m", _theme.TextSecondary, out _metricIdleText);
+            Border cardIdle = CreateMetricTile("○ REST / AWAY", "0m", _theme.TextSecondary, out _metricIdleText);
             Grid.SetColumn(cardIdle, 4);
             metricsRow.Children.Add(cardIdle);
 
@@ -964,8 +989,9 @@ namespace FocusPulse
             flowSegmentsGrid.ColumnDefinitions.Add(_flowColGeneral);
             flowSegmentsGrid.ColumnDefinitions.Add(_flowColDistract);
 
-            Rectangle rectFocus = new Rectangle() { Fill = _theme.FocusBadgeText };
-            Rectangle rectGeneral = new Rectangle() { Fill = _theme.BrandAccent };
+            // One accent + two neutrals: the bar should read as data, not as confetti.
+            Rectangle rectFocus = new Rectangle() { Fill = _theme.BrandAccent };
+            Rectangle rectGeneral = new Rectangle() { Fill = _theme.TextMuted };
             Rectangle rectDistract = new Rectangle() { Fill = _theme.DistractBadgeText };
             Grid.SetColumn(rectFocus, 0);
             Grid.SetColumn(rectGeneral, 1);
@@ -982,24 +1008,24 @@ namespace FocusPulse
             {
                 Text = "● 100% Focus",
                 FontSize = 8.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = _theme.FocusBadgeText,
+                FontWeight = FontWeights.Normal,
+                Foreground = _theme.TextSecondary,
                 Margin = new Thickness(0, 0, 10, 0)
             };
             _flowLegendGeneral = new TextBlock()
             {
                 Text = "● 0% General",
                 FontSize = 8.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = _theme.BrandAccent,
+                FontWeight = FontWeights.Normal,
+                Foreground = _theme.TextSecondary,
                 Margin = new Thickness(0, 0, 10, 0)
             };
             _flowLegendDistract = new TextBlock()
             {
                 Text = "● 0% Distract",
                 FontSize = 8.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = _theme.DistractBadgeText
+                FontWeight = FontWeights.Normal,
+                Foreground = _theme.TextSecondary
             };
             legendStack.Children.Add(_flowLegendFocus);
             legendStack.Children.Add(_flowLegendGeneral);
@@ -1073,7 +1099,7 @@ namespace FocusPulse
             };
             _txtSortOrder = new TextBlock()
             {
-                Text = (_config.AppSortOrder == "Name") ? "🔤 Name" : "⚡ Duration",
+                Text = (_config.AppSortOrder == "Name") ? "◆ Name" : "◆ Duration",
                 FontSize = 8,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _theme.TextSecondary
@@ -1083,7 +1109,7 @@ namespace FocusPulse
             {
                 e.Handled = true;
                 _config.AppSortOrder = (_config.AppSortOrder == "Name") ? "Duration" : "Name";
-                _txtSortOrder.Text = (_config.AppSortOrder == "Name") ? "🔤 Name" : "⚡ Duration";
+                _txtSortOrder.Text = (_config.AppSortOrder == "Name") ? "◆ Name" : "◆ Duration";
                 UpdateDisplay();
                 SaveConfiguration();
             };
@@ -1109,7 +1135,7 @@ namespace FocusPulse
             };
             _txtViewCards = new TextBlock()
             {
-                Text = "⊞ Cards",
+                Text = "Cards",
                 FontSize = 8,
                 FontWeight = !_config.IsCompactAppsView ? FontWeights.Bold : FontWeights.Normal,
                 Foreground = !_config.IsCompactAppsView ? _theme.TextPrimary : _theme.TextMuted
@@ -1130,7 +1156,7 @@ namespace FocusPulse
             };
             _txtViewCompact = new TextBlock()
             {
-                Text = "☰ Compact",
+                Text = "Compact",
                 FontSize = 8,
                 FontWeight = _config.IsCompactAppsView ? FontWeights.Bold : FontWeights.Normal,
                 Foreground = _config.IsCompactAppsView ? _theme.TextPrimary : _theme.TextMuted
@@ -1370,7 +1396,7 @@ namespace FocusPulse
             };
             _pomodoroModeBadgeText = new TextBlock()
             {
-                Text = "🎯 READY TO FOCUS",
+                Text = "◎ READY TO FOCUS",
                 FontSize = 9,
                 FontWeight = FontWeights.Bold,
                 Foreground = _theme.BrandAccent
@@ -1436,7 +1462,7 @@ namespace FocusPulse
 
             _pomodoroTargetTaskText = new TextBlock()
             {
-                Text = "🎯 No task target linked • Click 🎯 on any task below",
+                Text = "◎ No task target linked • Click ◎ on any task below",
                 FontSize = 9.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _theme.TextMuted,
@@ -1552,7 +1578,7 @@ namespace FocusPulse
             };
             TextBlock skipTb = new TextBlock()
             {
-                Text = "⏭ Skip Break",
+                Text = "▸ Skip Break",
                 FontSize = 10,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _theme.AmberBadgeText,
@@ -1587,8 +1613,8 @@ namespace FocusPulse
             };
             presetsRow.Children.Add(CreateInteractivePill("25m Focus", delegate { _engine.StartPomodoro(25, 5, 15); UpdateDisplay(); }));
             presetsRow.Children.Add(CreateInteractivePill("50m Deep", delegate { _engine.StartPomodoro(50, 10, 20); UpdateDisplay(); }));
-            presetsRow.Children.Add(CreateInteractivePill("5m Break", delegate { _engine.StartPomodoro(5, 5, 15); UpdateDisplay(); }));
-            presetsRow.Children.Add(CreateInteractivePill("15m Long", delegate { _engine.StartPomodoro(15, 5, 15); UpdateDisplay(); }));
+            presetsRow.Children.Add(CreateInteractivePill("5m Break", delegate { _engine.StartPomodoroBreak(5, false); UpdateDisplay(); }));
+            presetsRow.Children.Add(CreateInteractivePill("15m Long", delegate { _engine.StartPomodoroBreak(15, true); UpdateDisplay(); }));
             pomoStack.Children.Add(presetsRow);
 
             pomoHeroCard.Child = pomoStack;
@@ -1712,7 +1738,7 @@ namespace FocusPulse
             };
             _taskPriorityToggleText = new TextBlock()
             {
-                Text = "🟡 Med",
+                Text = "◆ Med",
                 FontSize = 9,
                 FontWeight = FontWeights.Bold,
                 Foreground = _theme.AmberBadgeText
@@ -1813,7 +1839,7 @@ namespace FocusPulse
             };
             _focusScoreStatusText = new TextBlock()
             {
-                Text = "🏆 Deep Focus Flow",
+                Text = "Deep Focus Flow",
                 FontSize = 12,
                 FontWeight = FontWeights.Bold,
                 Foreground = _theme.TextPrimary,
@@ -1905,7 +1931,7 @@ namespace FocusPulse
 
             _coachAlertMessageText = new TextBlock()
             {
-                Text = "🧘 Healthy Pacing: Continuous work 50 mins. Time for a quick stretch!",
+                Text = "Healthy Pacing: Continuous work 50 mins. Time for a quick stretch!",
                 FontSize = 9.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _theme.VioletBadgeText,
@@ -1949,7 +1975,7 @@ namespace FocusPulse
                 _taskSelectedPriority = "Low";
                 if (_taskPriorityToggleText != null)
                 {
-                    _taskPriorityToggleText.Text = "🟢 Low";
+                    _taskPriorityToggleText.Text = "● Low";
                     _taskPriorityToggleText.Foreground = _theme.FocusBadgeText;
                 }
             }
@@ -1958,7 +1984,7 @@ namespace FocusPulse
                 _taskSelectedPriority = "Medium";
                 if (_taskPriorityToggleText != null)
                 {
-                    _taskPriorityToggleText.Text = "🟡 Med";
+                    _taskPriorityToggleText.Text = "◆ Med";
                     _taskPriorityToggleText.Foreground = _theme.AmberBadgeText;
                 }
             }
@@ -1967,7 +1993,7 @@ namespace FocusPulse
                 _taskSelectedPriority = "High";
                 if (_taskPriorityToggleText != null)
                 {
-                    _taskPriorityToggleText.Text = "🔴 High";
+                    _taskPriorityToggleText.Text = "▲ High";
                     _taskPriorityToggleText.Foreground = _theme.DistractBadgeText;
                 }
             }
@@ -2015,7 +2041,7 @@ namespace FocusPulse
                 };
                 TextBlock emptyMsg = new TextBlock()
                 {
-                    Text = "✨ All caught up! Add your next focus priority above.",
+                    Text = "All caught up! Add your next focus priority above.",
                     FontSize = 9.5,
                     Foreground = _theme.TextMuted,
                     HorizontalAlignment = HorizontalAlignment.Center
@@ -2152,7 +2178,7 @@ namespace FocusPulse
                 };
                 TextBlock pomoTb = new TextBlock()
                 {
-                    Text = string.Format("🍅 {0}", item.PomodorosCompleted),
+                    Text = string.Format("{0}", item.PomodorosCompleted),
                     FontSize = 8.5,
                     FontWeight = FontWeights.Bold,
                     Foreground = _theme.TextPrimary
@@ -2175,7 +2201,7 @@ namespace FocusPulse
                 };
                 TextBlock targetTb = new TextBlock()
                 {
-                    Text = isLinked ? "🎯 Active" : "🎯 Focus",
+                    Text = isLinked ? "◎ Active" : "◎ Focus",
                     FontSize = 8.5,
                     FontWeight = FontWeights.Bold,
                     Foreground = isLinked ? FocusPulseStyles.Brush("#FFFFFF") : _theme.TextSecondary
@@ -2235,9 +2261,13 @@ namespace FocusPulse
         private Grid BuildTimelineView()
         {
             Grid grid = new Grid();
-            grid.RowDefinitions.Add(new RowDefinition() { Height = GridLength.Auto }); // Workspace tag selector
-            grid.RowDefinitions.Add(new RowDefinition() { Height = GridLength.Auto }); // Weekly consistency & streak card
-            grid.RowDefinitions.Add(new RowDefinition() { Height = new GridLength(1, GridUnitType.Star) }); // Hourly Matrix
+            ScrollViewer scroll = new ScrollViewer() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            Style slimScroll = FocusPulseStyles.CreateSlimScrollBarStyle(_theme);
+            if (slimScroll != null)
+            {
+                scroll.Resources[typeof(ScrollBar)] = slimScroll;
+            }
+            StackPanel panel = new StackPanel();
 
             Border workspaceTile = new Border()
             {
@@ -2255,7 +2285,7 @@ namespace FocusPulse
 
             TextBlock wsLabel = new TextBlock()
             {
-                Text = "🏷 ACTIVE WORKSPACE: ",
+                Text = "ACTIVE WORKSPACE: ",
                 FontSize = 9.5,
                 FontWeight = FontWeights.Bold,
                 Foreground = _theme.TextMuted,
@@ -2280,8 +2310,7 @@ namespace FocusPulse
             wsGrid.Children.Add(cycleBtn);
 
             workspaceTile.Child = wsGrid;
-            Grid.SetRow(workspaceTile, 0);
-            grid.Children.Add(workspaceTile);
+            panel.Children.Add(workspaceTile);
 
             // Weekly Consistency & Streak Card
             Border streakCard = new Border()
@@ -2320,7 +2349,7 @@ namespace FocusPulse
             };
             _weeklyStreakBadgeText = new TextBlock()
             {
-                Text = "🔥 1 DAY STREAK",
+                Text = "◆ 1 DAY STREAK",
                 FontSize = 9,
                 FontWeight = FontWeights.Bold,
                 Foreground = _theme.AmberBadgeText
@@ -2337,8 +2366,7 @@ namespace FocusPulse
             streakStack.Children.Add(_weeklyBarsGrid);
 
             streakCard.Child = streakStack;
-            Grid.SetRow(streakCard, 1);
-            grid.Children.Add(streakCard);
+            panel.Children.Add(streakCard);
 
             // Chronological Work Matrix
             Border timelineCard = new Border()
@@ -2365,9 +2393,214 @@ namespace FocusPulse
             matrixStack.Children.Add(_hourlyMatrixStack);
 
             timelineCard.Child = matrixStack;
-            Grid.SetRow(timelineCard, 2);
-            grid.Children.Add(timelineCard);
+            panel.Children.Add(timelineCard);
 
+            scroll.Content = panel;
+            grid.Children.Add(scroll);
+            return grid;
+        }
+
+        private Grid BuildReportsView()
+        {
+            Grid grid = new Grid();
+            ScrollViewer scroll = new ScrollViewer() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            Style slimScroll = FocusPulseStyles.CreateSlimScrollBarStyle(_theme);
+            if (slimScroll != null)
+            {
+                scroll.Resources[typeof(ScrollBar)] = slimScroll;
+            }
+            StackPanel panel = new StackPanel();
+
+            // Reports Hero
+            Border heroCard = new Border()
+            {
+                Background = _theme.SurfaceCard,
+                BorderBrush = _theme.SubtleBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(16),
+                Padding = new Thickness(14),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            Grid heroGrid = new Grid();
+            heroGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
+            heroGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
+            heroGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
+
+            Border heroGlyph = new Border()
+            {
+                Width = 44,
+                Height = 44,
+                CornerRadius = new CornerRadius(14),
+                Background = _theme.SurfaceElevated,
+                Margin = new Thickness(0, 0, 12, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            TextBlock glyph = new TextBlock()
+            {
+                Text = "▤",
+                FontSize = 22,
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            heroGlyph.Child = glyph;
+            Grid.SetColumn(heroGlyph, 0);
+            heroGrid.Children.Add(heroGlyph);
+
+            StackPanel heroMeta = new StackPanel() { VerticalAlignment = VerticalAlignment.Center };
+            heroMeta.Children.Add(new TextBlock()
+            {
+                Text = "Performance Reports",
+                FontSize = 17,
+                FontWeight = FontWeights.Bold,
+                Foreground = _theme.TextPrimary
+            });
+            heroMeta.Children.Add(new TextBlock()
+            {
+                Text = "Track weekly and monthly focus patterns, streaks, and personal bests.",
+                FontSize = 10,
+                Foreground = _theme.TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+            Grid.SetColumn(heroMeta, 1);
+            heroGrid.Children.Add(heroMeta);
+
+            StackPanel streakBlock = new StackPanel() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
+            _reportsStreakBadgeText = new TextBlock()
+            {
+                Text = "◆ 0 DAY STREAK",
+                FontSize = 9.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = _theme.AmberBadgeText,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            Border streakBadge = new Border()
+            {
+                Background = _theme.AmberBadgeBg,
+                BorderBrush = _theme.AmberBadgeText,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8, 4, 8, 4),
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            streakBadge.Child = _reportsStreakBadgeText;
+            streakBlock.Children.Add(streakBadge);
+            Grid.SetColumn(streakBlock, 2);
+            heroGrid.Children.Add(streakBlock);
+            heroCard.Child = heroGrid;
+            panel.Children.Add(heroCard);
+
+            // Weekly / Monthly Dashboard
+            Border dashboardCard = new Border()
+            {
+                Background = _theme.SurfaceCard,
+                BorderBrush = _theme.SubtleBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(16),
+                Padding = new Thickness(14),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            StackPanel dashStack = new StackPanel();
+
+            Grid dashHeader = new Grid();
+            dashHeader.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
+            dashHeader.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
+            TextBlock dashTitle = new TextBlock()
+            {
+                Text = "WEEKLY / MONTHLY DASHBOARD",
+                FontSize = 8.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = _theme.TextMuted,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(dashTitle, 0);
+            dashHeader.Children.Add(dashTitle);
+
+            StackPanel toggleCluster = new StackPanel() { Orientation = Orientation.Horizontal };
+            _dashboardWeeklyBtn = CreateInteractivePill("Weekly · 7d", delegate { SetDashboardDays(7); });
+            _dashboardMonthlyBtn = CreateInteractivePill("Monthly · 30d", delegate { SetDashboardDays(30); });
+            toggleCluster.Children.Add(_dashboardWeeklyBtn);
+            toggleCluster.Children.Add(_dashboardMonthlyBtn);
+            Grid.SetColumn(toggleCluster, 1);
+            dashHeader.Children.Add(toggleCluster);
+            dashStack.Children.Add(dashHeader);
+
+            _dashboardPeriodText = new TextBlock()
+            {
+                Text = "Last 7 days",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _theme.TextPrimary,
+                Margin = new Thickness(0, 6, 0, 10)
+            };
+            dashStack.Children.Add(_dashboardPeriodText);
+
+            Grid metricGrid = new Grid() { Margin = new Thickness(0, 0, 0, 8) };
+            metricGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
+            metricGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(6) });
+            metricGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
+            metricGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(6) });
+            metricGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
+
+            Border tileTotal = CreateMetricTile("TOTAL ACTIVE", "0m", _theme.TextSecondary, out _dashboardTotalText);
+            Grid.SetColumn(tileTotal, 0);
+            metricGrid.Children.Add(tileTotal);
+            Border tileFocus = CreateMetricTile("TOTAL FOCUS", "0m", _theme.FocusBadgeText, out _dashboardFocusText);
+            Grid.SetColumn(tileFocus, 2);
+            metricGrid.Children.Add(tileFocus);
+            Border tileScore = CreateMetricTile("PERIOD SCORE", "100%", _theme.BrandAccent, out _dashboardScoreText);
+            Grid.SetColumn(tileScore, 4);
+            metricGrid.Children.Add(tileScore);
+            dashStack.Children.Add(metricGrid);
+
+            Grid metricGrid2 = new Grid() { Margin = new Thickness(0, 0, 0, 10) };
+            metricGrid2.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
+            metricGrid2.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(6) });
+            metricGrid2.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
+            metricGrid2.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(6) });
+            metricGrid2.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
+
+            Border tileAvg = CreateMetricTile("AVG FOCUS / DAY", "0m", _theme.BrandAccent, out _dashboardAvgText);
+            Grid.SetColumn(tileAvg, 0);
+            metricGrid2.Children.Add(tileAvg);
+            Border tileBest = CreateMetricTile("BEST DAY", "0m", _theme.AmberBadgeText, out _dashboardBestText);
+            Grid.SetColumn(tileBest, 2);
+            metricGrid2.Children.Add(tileBest);
+            Border tileGoal = CreateMetricTile("GOAL DAYS", "0", _theme.FocusBadgeText, out _dashboardGoalText);
+            Grid.SetColumn(tileGoal, 4);
+            metricGrid2.Children.Add(tileGoal);
+            dashStack.Children.Add(metricGrid2);
+
+            TextBlock barsTitle = new TextBlock()
+            {
+                Text = "FOCUS HOURS PER DAY",
+                FontSize = 8.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = _theme.TextMuted,
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            dashStack.Children.Add(barsTitle);
+            _dashboardBarsGrid = new Grid() { Margin = new Thickness(0, 0, 0, 10) };
+            dashStack.Children.Add(_dashboardBarsGrid);
+
+            TextBlock daysTitle = new TextBlock()
+            {
+                Text = "DAY BY DAY",
+                FontSize = 8.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = _theme.TextMuted,
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            dashStack.Children.Add(daysTitle);
+            _dashboardDaysStack = new StackPanel();
+            dashStack.Children.Add(_dashboardDaysStack);
+
+            dashboardCard.Child = dashStack;
+            panel.Children.Add(dashboardCard);
+
+            scroll.Content = panel;
+            grid.Children.Add(scroll);
             return grid;
         }
 
@@ -2412,7 +2645,7 @@ namespace FocusPulse
             };
             themeStack.Children.Add(_settingsActiveThemeText);
 
-            // A. Appearance Mode Segmented Picker: [ ☀️ Light Mode ] [ 🌙 Dark Mode ]
+            // A. Appearance Mode Segmented Picker: [ ○ Light Mode ] [ ◐ Dark Mode ]
             Grid modePicker = new Grid() { Margin = new Thickness(0, 0, 0, 12) };
             modePicker.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
             modePicker.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(6) });
@@ -2430,7 +2663,7 @@ namespace FocusPulse
             };
             TextBlock txtLight = new TextBlock()
             {
-                Text = "☀️ Light Mode",
+                Text = "○ Light Mode",
                 FontSize = 9.5,
                 FontWeight = !_config.IsDarkMode ? FontWeights.Bold : FontWeights.SemiBold,
                 Foreground = !_config.IsDarkMode ? (_theme.IsDark ? FocusPulseStyles.Brush("#000000") : FocusPulseStyles.Brush("#FFFFFF")) : _theme.TextSecondary,
@@ -2457,7 +2690,7 @@ namespace FocusPulse
             };
             TextBlock txtDark = new TextBlock()
             {
-                Text = "🌙 Dark Mode",
+                Text = "◐ Dark Mode",
                 FontSize = 9.5,
                 FontWeight = _config.IsDarkMode ? FontWeights.Bold : FontWeights.SemiBold,
                 Foreground = _config.IsDarkMode ? (_theme.IsDark ? FocusPulseStyles.Brush("#000000") : FocusPulseStyles.Brush("#FFFFFF")) : _theme.TextSecondary,
@@ -2689,9 +2922,9 @@ namespace FocusPulse
 
             // Mode action pills
             StackPanel modeButtons = new StackPanel() { Orientation = Orientation.Horizontal };
-            modeButtons.Children.Add(CreateInteractivePill("📌 Pin on Top", delegate { SetAlwaysOnTopState(true); }));
-            modeButtons.Children.Add(CreateInteractivePill("🪟 Normal Window", delegate { SetAlwaysOnTopState(false); }));
-            modeButtons.Children.Add(CreateInteractivePill("🔕 Hide to Tray", delegate { this.Hide(); }));
+            modeButtons.Children.Add(CreateInteractivePill("△ Pin on Top", delegate { SetAlwaysOnTopState(true); }));
+            modeButtons.Children.Add(CreateInteractivePill("▢ Normal Window", delegate { SetAlwaysOnTopState(false); }));
+            modeButtons.Children.Add(CreateInteractivePill("◌ Hide to Tray", delegate { this.Hide(); }));
             placeStack.Children.Add(modeButtons);
 
             placementTile.Child = placeStack;
@@ -2728,14 +2961,14 @@ namespace FocusPulse
             sizeStack.Children.Add(_settingsWindowSizeText);
 
             StackPanel sizeButtons = new StackPanel() { Orientation = Orientation.Horizontal };
-            sizeButtons.Children.Add(CreateInteractivePill("Compact (380×600)", delegate { SetWindowDimensions(380, 600); }));
-            sizeButtons.Children.Add(CreateInteractivePill("Standard (400×740)", delegate { SetWindowDimensions(400, 740); }));
-            sizeButtons.Children.Add(CreateInteractivePill("Pro (480×880)", delegate { SetWindowDimensions(480, 880); }));
+            sizeButtons.Children.Add(CreateInteractivePill("Compact (380×520)", delegate { SetWindowDimensions(380, 520); }));
+            sizeButtons.Children.Add(CreateInteractivePill("Standard (400×560)", delegate { SetWindowDimensions(400, 560); }));
+            sizeButtons.Children.Add(CreateInteractivePill("Pro (480×640)", delegate { SetWindowDimensions(480, 640); }));
             sizeStack.Children.Add(sizeButtons);
 
             TextBlock sizeTip = new TextBlock()
             {
-                Text = "💡 Tip: Drag any window edge or corner to freely resize to any size.",
+                Text = "▸ Tip: Drag any window edge or corner to freely resize to any size.",
                 FontSize = 8.5,
                 Foreground = _theme.TextMuted,
                 Margin = new Thickness(0, 7, 0, 0)
@@ -2758,7 +2991,7 @@ namespace FocusPulse
             StackPanel privStack = new StackPanel();
             privStack.Children.Add(new TextBlock()
             {
-                Text = "🔒 100% OFFLINE & PRIVATE ARCHITECTURE",
+                Text = "100% OFFLINE & PRIVATE ARCHITECTURE",
                 FontSize = 8.5,
                 FontWeight = FontWeights.Bold,
                 Foreground = _theme.FocusBadgeText,
@@ -2773,6 +3006,29 @@ namespace FocusPulse
                 TextWrapping = TextWrapping.Wrap,
                 LineHeight = 14
             });
+
+            Grid privacySwitchRow = new Grid() { Margin = new Thickness(0, 10, 0, 0) };
+            privacySwitchRow.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
+            privacySwitchRow.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
+            TextBlock privacyLabel = new TextBlock()
+            {
+                Text = "Privacy Shield (mask window titles)",
+                FontSize = 10,
+                Foreground = _theme.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(privacyLabel, 0);
+            privacySwitchRow.Children.Add(privacyLabel);
+            _togglePrivacySwitch = CreateSwitchToggle(_engine.IsPrivacyShield, out _togglePrivacyKnob, delegate(bool state)
+            {
+                _engine.IsPrivacyShield = state;
+                _config.IsPrivacyShieldActive = state;
+                SaveConfiguration();
+                UpdateDisplay();
+            });
+            Grid.SetColumn(_togglePrivacySwitch, 1);
+            privacySwitchRow.Children.Add(_togglePrivacySwitch);
+            privStack.Children.Add(privacySwitchRow);
 
             privacyTile.Child = privStack;
             settingsPanel.Children.Add(privacyTile);
@@ -2790,7 +3046,7 @@ namespace FocusPulse
             StackPanel opacityStack = new StackPanel();
             opacityStack.Children.Add(new TextBlock()
             {
-                Text = "GLASS OPACITY PRESETS",
+                Text = "GLASS OPACITY",
                 FontSize = 8.5,
                 FontWeight = FontWeights.Bold,
                 Foreground = _theme.TextMuted,
@@ -2799,20 +3055,50 @@ namespace FocusPulse
 
             _settingsActiveOpacityText = new TextBlock()
             {
-                Text = string.Format("Current Opacity: {0:F0}%", this.Opacity * 100.0),
-                FontSize = 11,
+                Text = string.Format("Current: {0:F0}%", this.Opacity * 100.0),
+                FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _theme.TextPrimary,
-                Margin = new Thickness(0, 0, 0, 8)
+                Margin = new Thickness(0, 0, 0, 6)
             };
             opacityStack.Children.Add(_settingsActiveOpacityText);
 
-            StackPanel opacityButtons = new StackPanel() { Orientation = Orientation.Horizontal };
-            opacityButtons.Children.Add(CreateInteractivePill("100% Solid", delegate { SetWindowOpacityLevel(1.0); }));
-            opacityButtons.Children.Add(CreateInteractivePill("95% Glass", delegate { SetWindowOpacityLevel(0.95); }));
-            opacityButtons.Children.Add(CreateInteractivePill("80% Frosted", delegate { SetWindowOpacityLevel(0.80); }));
-            opacityButtons.Children.Add(CreateInteractivePill("65% Ghost", delegate { SetWindowOpacityLevel(0.65); }));
-            opacityStack.Children.Add(opacityButtons);
+            OpacitySlider opacitySlider = new OpacitySlider()
+            {
+                Minimum = 0.4,
+                Maximum = 1.0,
+                Value = (this.Opacity >= 0.4 && this.Opacity <= 1.0) ? this.Opacity : 0.95,
+                TrackColor = _theme.SurfaceElevated.Color,
+                FillColor = _theme.BrandAccent.Color,
+                ThumbColor = _theme.IsDark ? Color.FromRgb(255, 255, 255) : Color.FromRgb(255, 255, 255),
+                ThumbBorderColor = _theme.IsDark ? Color.FromArgb(128, 255, 255, 255) : Color.FromArgb(64, 0, 0, 0),
+                Margin = new Thickness(0, 0, 0, 2),
+                ToolTip = "Drag to change window opacity (or use ← → / Home / End)"
+            };
+            System.Windows.Automation.AutomationProperties.SetName(opacitySlider, "Window opacity");
+            opacitySlider.ValueChanged += delegate(double v)
+            {
+                this.Opacity = v;
+                _config.Opacity = v;
+                if (_settingsActiveOpacityText != null)
+                {
+                    _settingsActiveOpacityText.Text = string.Format("Current: {0:F0}%", v * 100.0);
+                }
+            };
+            opacitySlider.Committed += delegate { SaveConfiguration(); };
+            opacityStack.Children.Add(opacitySlider);
+
+            Grid opacityCaptionRow = new Grid();
+            opacityCaptionRow.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
+            opacityCaptionRow.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
+            opacityCaptionRow.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
+            TextBlock ghostCaption = new TextBlock() { Text = "40% Ghost", FontSize = 8, Foreground = _theme.TextMuted, HorizontalAlignment = HorizontalAlignment.Left };
+            TextBlock solidCaption = new TextBlock() { Text = "100% Solid", FontSize = 8, Foreground = _theme.TextMuted, HorizontalAlignment = HorizontalAlignment.Right };
+            Grid.SetColumn(ghostCaption, 0);
+            Grid.SetColumn(solidCaption, 2);
+            opacityCaptionRow.Children.Add(ghostCaption);
+            opacityCaptionRow.Children.Add(solidCaption);
+            opacityStack.Children.Add(opacityCaptionRow);
 
             opacityTile.Child = opacityStack;
             settingsPanel.Children.Add(opacityTile);
@@ -2880,7 +3166,7 @@ namespace FocusPulse
             pomoSetStack.Children.Add(chimeRow);
 
             // Test chime button
-            pomoSetStack.Children.Add(CreateInteractivePill("🔔 Preview Focus Chime", delegate
+            pomoSetStack.Children.Add(CreateInteractivePill("♪ Preview Focus Chime", delegate
             {
                 _engine.PlayChime(true);
             }));
@@ -2907,7 +3193,7 @@ namespace FocusPulse
                 Foreground = _theme.TextMuted,
                 Margin = new Thickness(0, 0, 0, 6)
             });
-            dataStack.Children.Add(CreateInteractivePill("🔄 Reset Today's Metrics", delegate
+            dataStack.Children.Add(CreateInteractivePill("↺ Reset Today's Metrics", delegate
             {
                 _engine.ResetMetrics();
                 UpdateDisplay();
@@ -2956,7 +3242,7 @@ namespace FocusPulse
             };
             _miniAppGlyph = new TextBlock()
             {
-                Text = "✦",
+                Text = "◆",
                 FontSize = 13,
                 FontWeight = FontWeights.Bold,
                 Foreground = _theme.BrandAccent,
@@ -2970,7 +3256,7 @@ namespace FocusPulse
             StackPanel center = new StackPanel() { VerticalAlignment = VerticalAlignment.Center };
             _miniAppNameText = new TextBlock()
             {
-                Text = "Google Antigravity IDE",
+                Text = "No app active",
                 FontSize = 11,
                 FontWeight = FontWeights.Bold,
                 Foreground = _theme.TextPrimary,
@@ -2996,7 +3282,7 @@ namespace FocusPulse
             };
             _miniScoreBadgeText = new TextBlock()
             {
-                Text = "🏆 95%",
+                Text = "◆ 95%",
                 FontSize = 9.5,
                 FontWeight = FontWeights.Bold,
                 Foreground = _theme.FocusBadgeText,
@@ -3058,8 +3344,8 @@ namespace FocusPulse
                 Background = _theme.SurfaceCard,
                 BorderBrush = _theme.SubtleBorder,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(10, 8, 10, 8)
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(12, 9, 12, 9)
             };
             StackPanel stack = new StackPanel();
             stack.Children.Add(new TextBlock()
@@ -3073,7 +3359,7 @@ namespace FocusPulse
             valueRef = new TextBlock()
             {
                 Text = initialValue,
-                FontSize = 14.5,
+                FontSize = 15.5,
                 FontWeight = FontWeights.Bold,
                 Foreground = valueBrush,
                 FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI, Consolas, monospace"),
@@ -3092,14 +3378,15 @@ namespace FocusPulse
         {
             Border tab = new Border()
             {
-                CornerRadius = new CornerRadius(8),
+                CornerRadius = new CornerRadius(10),
                 Background = isActive ? _theme.SurfaceActiveTab : Brushes.Transparent,
-                BorderBrush = isActive ? _theme.HairlineBorder : Brushes.Transparent,
+                BorderBrush = isActive ? _theme.BrandAccent : Brushes.Transparent,
                 BorderThickness = isActive ? new Thickness(1) : new Thickness(0),
-                Height = 27,
+                Height = 32,
                 Cursor = Cursors.Hand,
                 Margin = new Thickness(1)
             };
+            System.Windows.Automation.AutomationProperties.SetName(tab, label);
             TextBlock tb = new TextBlock()
             {
                 Text = label,
@@ -3139,18 +3426,19 @@ namespace FocusPulse
         {
             Border btn = new Border()
             {
-                CornerRadius = new CornerRadius(8),
+                CornerRadius = new CornerRadius(10),
                 Background = _theme.SurfaceElevated,
                 BorderBrush = _theme.SubtleBorder,
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(10, 5, 10, 5),
+                Padding = new Thickness(12, 6, 12, 6),
                 Margin = new Thickness(0, 0, 6, 4),
                 Cursor = Cursors.Hand
             };
+            System.Windows.Automation.AutomationProperties.SetName(btn, title);
             TextBlock tb = new TextBlock()
             {
                 Text = title,
-                FontSize = 9.5,
+                FontSize = 10,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = _theme.TextPrimary,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -3173,14 +3461,15 @@ namespace FocusPulse
         {
             Border btn = new Border()
             {
-                Width = 22,
-                Height = 22,
-                CornerRadius = new CornerRadius(5),
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(8),
                 Background = Brushes.Transparent,
                 Margin = new Thickness(2, 0, 2, 0),
                 Cursor = Cursors.Hand,
                 ToolTip = tip
             };
+            System.Windows.Automation.AutomationProperties.SetName(btn, tip);
             TextBlock tb = new TextBlock()
             {
                 Text = iconGlyph,
@@ -3204,15 +3493,20 @@ namespace FocusPulse
             return btn;
         }
 
+        private SolidColorBrush OffToggleBrush()
+        {
+            return FocusPulseStyles.Brush(_theme.IsDark ? "#2A3855" : "#C8D3E2");
+        }
+
         private Border CreateSwitchToggle(bool initialValue, out Border knobRef, Action<bool> onToggled)
         {
             bool isChecked = initialValue;
             Border track = new Border()
             {
-                Width = 34,
-                Height = 18,
-                CornerRadius = new CornerRadius(9),
-                Background = isChecked ? _theme.FocusBadgeText : _theme.SurfaceElevated,
+                Width = 40,
+                Height = 22,
+                CornerRadius = new CornerRadius(11),
+                Background = isChecked ? _theme.FocusBadgeText : OffToggleBrush(),
                 BorderBrush = _theme.SubtleBorder,
                 BorderThickness = new Thickness(1),
                 Cursor = Cursors.Hand,
@@ -3221,9 +3515,9 @@ namespace FocusPulse
 
             Border knob = new Border()
             {
-                Width = 14,
-                Height = 14,
-                CornerRadius = new CornerRadius(7),
+                Width = 17,
+                Height = 17,
+                CornerRadius = new CornerRadius(9),
                 Background = Brushes.White,
                 HorizontalAlignment = isChecked ? HorizontalAlignment.Right : HorizontalAlignment.Left
             };
@@ -3234,7 +3528,7 @@ namespace FocusPulse
             {
                 e.Handled = true;
                 isChecked = !isChecked;
-                track.Background = isChecked ? _theme.FocusBadgeText : _theme.SurfaceElevated;
+                track.Background = isChecked ? _theme.FocusBadgeText : OffToggleBrush();
                 knob.HorizontalAlignment = isChecked ? HorizontalAlignment.Right : HorizontalAlignment.Left;
                 onToggled(isChecked);
             };
@@ -3244,6 +3538,12 @@ namespace FocusPulse
 
         private void UpdatePrivacyToggleUI()
         {
+            bool on = _engine != null && _engine.IsPrivacyShield;
+            if (_togglePrivacySwitch != null && _togglePrivacyKnob != null)
+            {
+                _togglePrivacySwitch.Background = on ? _theme.FocusBadgeText : OffToggleBrush();
+                _togglePrivacyKnob.HorizontalAlignment = on ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            }
         }
 
         private void SetAlwaysOnTopState(bool topMost)
@@ -3252,7 +3552,7 @@ namespace FocusPulse
             _config.AlwaysOnTop = topMost;
             if (_pinIconText != null)
             {
-                _pinIconText.Text = topMost ? "📌" : "🪟";
+                _pinIconText.Text = topMost ? "△" : "▢";
                 _pinIconText.Foreground = topMost ? _theme.AmberBadgeText : _theme.TextMuted;
             }
             if (_settingsWindowModeText != null)
@@ -3289,6 +3589,7 @@ namespace FocusPulse
             _config.IsDarkMode = isDark;
             _theme = FocusPulseStyles.ResolveTheme(_config.IsDarkMode, _config.AccentPalette);
             _config.ThemeName = _theme.Key;
+            ActivityEngine.CurrentAccentHex = FocusPulseStyles.ColorToHex(_theme.BrandAccent.Color);
             RebuildUserInterface();
             SaveConfiguration();
         }
@@ -3298,6 +3599,7 @@ namespace FocusPulse
             _config.AccentPalette = paletteKey;
             _theme = FocusPulseStyles.ResolveTheme(_config.IsDarkMode, _config.AccentPalette);
             _config.ThemeName = _theme.Key;
+            ActivityEngine.CurrentAccentHex = FocusPulseStyles.ColorToHex(_theme.BrandAccent.Color);
             RebuildUserInterface();
             SaveConfiguration();
         }
@@ -3308,6 +3610,7 @@ namespace FocusPulse
             _config.ThemeName = _theme.Key;
             _config.IsDarkMode = _theme.IsDark;
             _config.AccentPalette = _theme.PaletteKey;
+            ActivityEngine.CurrentAccentHex = FocusPulseStyles.ColorToHex(_theme.BrandAccent.Color);
             RebuildUserInterface();
             SaveConfiguration();
         }
@@ -3361,33 +3664,65 @@ namespace FocusPulse
             SaveConfiguration();
         }
 
+        private static bool IsInteractiveElement(DependencyObject obj)
+        {
+            DependencyObject current = obj;
+            int depth = 0;
+            while (current != null && depth++ < 20)
+            {
+                if (current is Border && ((Border)current).Cursor == Cursors.Hand) return true;
+                if (current is Button || current is System.Windows.Controls.Primitives.ButtonBase || current is System.Windows.Controls.Primitives.ToggleButton) return true;
+                if (current is System.Windows.Documents.Hyperlink) return true;
+                if (current is System.Windows.Controls.CheckBox || current is System.Windows.Controls.RadioButton || current is System.Windows.Controls.ComboBox || current is System.Windows.Controls.ListBoxItem) return true;
+                current = System.Windows.Media.VisualTreeHelper.GetParent(current);
+            }
+            return false;
+        }
+
         private void NavigateToTab(int tabIndex)
         {
             _currentTabIndex = tabIndex;
+            AnimateTabSwitch();
             _overviewTabView.Visibility = (tabIndex == 0) ? Visibility.Visible : Visibility.Collapsed;
             _focusTabView.Visibility = (tabIndex == 1) ? Visibility.Visible : Visibility.Collapsed;
             _timelineTabView.Visibility = (tabIndex == 2) ? Visibility.Visible : Visibility.Collapsed;
-            _settingsTabView.Visibility = (tabIndex == 3) ? Visibility.Visible : Visibility.Collapsed;
+            _reportsTabView.Visibility = (tabIndex == 3) ? Visibility.Visible : Visibility.Collapsed;
+            _settingsTabView.Visibility = (tabIndex == 4) ? Visibility.Visible : Visibility.Collapsed;
 
             _tabBtnOverview.Background = (tabIndex == 0) ? _theme.SurfaceActiveTab : Brushes.Transparent;
             _tabBtnFocus.Background = (tabIndex == 1) ? _theme.SurfaceActiveTab : Brushes.Transparent;
             _tabBtnTimeline.Background = (tabIndex == 2) ? _theme.SurfaceActiveTab : Brushes.Transparent;
-            _tabBtnSettings.Background = (tabIndex == 3) ? _theme.SurfaceActiveTab : Brushes.Transparent;
+            _tabBtnReports.Background = (tabIndex == 3) ? _theme.SurfaceActiveTab : Brushes.Transparent;
+            _tabBtnSettings.Background = (tabIndex == 4) ? _theme.SurfaceActiveTab : Brushes.Transparent;
 
             _tabBtnOverview.BorderBrush = (tabIndex == 0) ? _theme.HairlineBorder : Brushes.Transparent;
             _tabBtnFocus.BorderBrush = (tabIndex == 1) ? _theme.HairlineBorder : Brushes.Transparent;
             _tabBtnTimeline.BorderBrush = (tabIndex == 2) ? _theme.HairlineBorder : Brushes.Transparent;
-            _tabBtnSettings.BorderBrush = (tabIndex == 3) ? _theme.HairlineBorder : Brushes.Transparent;
+            _tabBtnReports.BorderBrush = (tabIndex == 3) ? _theme.HairlineBorder : Brushes.Transparent;
+            _tabBtnSettings.BorderBrush = (tabIndex == 4) ? _theme.HairlineBorder : Brushes.Transparent;
 
             _tabTxtOverview.Foreground = (tabIndex == 0) ? _theme.BrandAccent : _theme.TextSecondary;
             _tabTxtFocus.Foreground = (tabIndex == 1) ? _theme.BrandAccent : _theme.TextSecondary;
             _tabTxtTimeline.Foreground = (tabIndex == 2) ? _theme.BrandAccent : _theme.TextSecondary;
-            _tabTxtSettings.Foreground = (tabIndex == 3) ? _theme.BrandAccent : _theme.TextSecondary;
+            _tabTxtReports.Foreground = (tabIndex == 3) ? _theme.BrandAccent : _theme.TextSecondary;
+            _tabTxtSettings.Foreground = (tabIndex == 4) ? _theme.BrandAccent : _theme.TextSecondary;
 
             _tabTxtOverview.FontWeight = (tabIndex == 0) ? FontWeights.Bold : FontWeights.SemiBold;
             _tabTxtFocus.FontWeight = (tabIndex == 1) ? FontWeights.Bold : FontWeights.SemiBold;
             _tabTxtTimeline.FontWeight = (tabIndex == 2) ? FontWeights.Bold : FontWeights.SemiBold;
-            _tabTxtSettings.FontWeight = (tabIndex == 3) ? FontWeights.Bold : FontWeights.SemiBold;
+            _tabTxtReports.FontWeight = (tabIndex == 3) ? FontWeights.Bold : FontWeights.SemiBold;
+            _tabTxtSettings.FontWeight = (tabIndex == 4) ? FontWeights.Bold : FontWeights.SemiBold;
+
+            if (tabIndex == 3) UpdateDashboardDisplay();
+        }
+
+        // Motion: cross-fade the tab viewport on switch so tab changes feel alive instead of instant.
+        private void AnimateTabSwitch()
+        {
+            if (_tabViewport == null || !SystemParameters.ClientAreaAnimation) return;
+            _tabViewport.BeginAnimation(OpacityProperty, null);
+            DoubleAnimation fadeIn = new DoubleAnimation(1.0, new Duration(TimeSpan.FromSeconds(0.2)));
+            _tabViewport.BeginAnimation(OpacityProperty, fadeIn);
         }
 
         private void ToggleDisplayMode()
@@ -3421,15 +3756,15 @@ namespace FocusPulse
             {
                 this.ResizeMode = ResizeMode.CanResize;
                 this.MinWidth = 340;
-                this.MinHeight = 520;
+                this.MinHeight = 480;
                 this.MaxWidth = 1000;
                 this.MaxHeight = 1400;
                 this.Width = (_config.Width >= 340 && _config.Width <= 1000) ? _config.Width : 400;
-                this.Height = (_config.Height >= 520 && _config.Height <= 1400) ? _config.Height : 740;
+                this.Height = (_config.Height >= 480 && _config.Height <= 1400) ? _config.Height : 560;
                 if (_mainShellBorder != null)
                 {
-                    _mainShellBorder.CornerRadius = new CornerRadius(16);
-                    _mainShellBorder.Padding = new Thickness(14);
+                    _mainShellBorder.CornerRadius = new CornerRadius(20);
+                    _mainShellBorder.Padding = new Thickness(16);
                 }
                 if (_fullDashboardGrid != null) _fullDashboardGrid.Visibility = Visibility.Visible;
                 if (_miniIslandGrid != null) _miniIslandGrid.Visibility = Visibility.Collapsed;
@@ -3524,7 +3859,7 @@ namespace FocusPulse
                 {
                     _engine.Tick();
                 }
-                catch { }
+                catch (Exception ex) { ActivityEngine.LogException("BackgroundTrackingLoop", ex); }
                 Thread.Sleep(1000);
             }
         }
@@ -3549,39 +3884,17 @@ namespace FocusPulse
 
         private void QueryExternalSyncNodeAsync()
         {
+            // Optional local ActivityWatch probe. Status indicator only — never
+            // replaces the app's own metrics with data from another source.
             ThreadPool.QueueUserWorkItem(delegate
             {
                 bool connected = _syncClient.ProbeLocalNode();
-                DaySummary syncSummary = null;
-                if (connected)
-                {
-                    syncSummary = _syncClient.QuerySynchronizedMetrics();
-                }
-
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
-                    _isNodeConnected = connected;
-                    if (connected)
-                    {
-                        _statusPillText.Text = "● SYNCED";
-                        _statusPillText.Foreground = _theme.FocusBadgeText;
-                        _statusPillBorder.Background = _theme.FocusBadgeBg;
-                        _statusPillBorder.BorderBrush = _theme.FocusBadgeBorder;
-
-                        if (syncSummary != null && syncSummary.TotalActiveSeconds > 0)
-                        {
-                            _metricActiveText.Text = syncSummary.FormattedActiveTime;
-                            _metricIdleText.Text = syncSummary.FormattedIdleTime;
-                            _miniDayTotalText.Text = syncSummary.FormattedActiveTime;
-                        }
-                    }
-                    else
-                    {
-                        _statusPillText.Text = "● ACTIVE";
-                        _statusPillText.Foreground = _theme.FocusBadgeText;
-                        _statusPillBorder.Background = _theme.FocusBadgeBg;
-                        _statusPillBorder.BorderBrush = _theme.FocusBadgeBorder;
-                    }
+                    _statusPillText.Text = connected ? "● LOCAL SYNC" : "● LOCAL";
+                    _statusPillText.Foreground = _theme.FocusBadgeText;
+                    _statusPillBorder.Background = _theme.FocusBadgeBg;
+                    _statusPillBorder.BorderBrush = _theme.FocusBadgeBorder;
                 }));
             });
         }
@@ -3593,14 +3906,29 @@ namespace FocusPulse
             FlowSprintSession sprint = _engine.ActiveSprint;
             WellnessCoach coach = _engine.Coach;
 
-            // 1. Hero Card Updates
+            // 1. Hero Card Updates (Privacy Shield masks window titles in the UI).
             _heroAppName.Text = win.FriendlyName;
-            _heroWindowTitle.Text = string.IsNullOrEmpty(win.WindowTitle) ? win.FriendlyName : win.WindowTitle;
-            _heroWindowTitle.ToolTip = win.WindowTitle;
+            _heroWindowTitle.Text = _engine.IsPrivacyShield ? "Private Workspace" : (string.IsNullOrEmpty(win.WindowTitle) ? win.FriendlyName : win.WindowTitle);
+            _heroWindowTitle.ToolTip = _engine.IsPrivacyShield ? "Hidden by Privacy Shield" : win.WindowTitle;
             _heroSessionTimer.Text = win.FormattedElapsed;
             string appGlyph = FocusPulseStyles.GetAppGlyph(win.FriendlyName);
-            _heroAvatarGlyph.Text = appGlyph;
             _miniAppGlyph.Text = appGlyph;
+
+            // Concentric activity rings: active vs 8h reference · focus share · daily goal.
+            if (_heroRingGauge != null)
+            {
+                double referenceSeconds = 8.0 * 3600.0;
+                double goalSeconds = Math.Max(1.0, _engine.DailyGoalHours) * 3600.0;
+                _heroRingGauge.ActiveRatio = summary.TotalActiveSeconds / referenceSeconds;
+                _heroRingGauge.FocusRatio = summary.TotalActiveSeconds > 0 ? summary.FocusWorkSeconds / summary.TotalActiveSeconds : 0.0;
+                _heroRingGauge.GoalRatio = summary.FocusWorkSeconds / goalSeconds;
+                _heroRingGauge.Score = summary.CalculateFocusScore();
+                _heroRingGauge.ActiveColor = _theme.BrandAccent.Color;
+                _heroRingGauge.FocusColor = _theme.FocusBadgeText.Color;
+                _heroRingGauge.GoalColor = _theme.AmberBadgeText.Color;
+                _heroRingGauge.TrackColor = _theme.SurfaceElevated.Color;
+                _heroRingGauge.ScoreColor = _theme.TextPrimary.Color;
+            }
 
             if (win.Productivity == ProductivityClass.FocusWork)
             {
@@ -3626,7 +3954,7 @@ namespace FocusPulse
 
             if (win.IsIdle)
             {
-                _heroStatusBadge.Text = string.Format("💤 Away ({0:F0}s)", win.IdleSeconds);
+                _heroStatusBadge.Text = string.Format("Away ({0:F0}s)", win.IdleSeconds);
                 _heroStatusBadge.Foreground = _theme.AmberBadgeText;
                 _heroStatusBadgeBorder.Background = _theme.AmberBadgeBg;
                 _heroStatusBadgeBorder.BorderBrush = _theme.AmberBadgeText;
@@ -3635,7 +3963,7 @@ namespace FocusPulse
             }
             else
             {
-                _heroStatusBadge.Text = "🟢 Active";
+                _heroStatusBadge.Text = "● Active";
                 _heroStatusBadge.Foreground = _theme.FocusBadgeText;
                 _heroStatusBadgeBorder.Background = _theme.FocusBadgeBg;
                 _heroStatusBadgeBorder.BorderBrush = _theme.FocusBadgeBorder;
@@ -3644,12 +3972,9 @@ namespace FocusPulse
             }
 
             // 2. Metrics & Proportional Segmented Flow Bar
-            if (!_isNodeConnected)
-            {
-                _metricActiveText.Text = summary.FormattedActiveTime;
-                _metricIdleText.Text = summary.FormattedIdleTime;
-                _miniDayTotalText.Text = summary.FormattedActiveTime;
-            }
+            _metricActiveText.Text = summary.FormattedActiveTime;
+            _metricIdleText.Text = summary.FormattedIdleTime;
+            _miniDayTotalText.Text = summary.FormattedActiveTime;
             _metricFocusText.Text = summary.FormattedFocusTime;
 
             double totalAct = Math.Max(1.0, summary.TotalActiveSeconds);
@@ -3669,10 +3994,10 @@ namespace FocusPulse
             int focusScore = summary.CalculateFocusScore();
             _focusScoreValueText.Text = focusScore + "%";
             _focusScoreValueText.Foreground = FocusPulseStyles.ScoreToBrush(focusScore, _theme);
-            if (focusScore >= 80) _focusScoreStatusText.Text = "🏆 Deep Focus Flow";
-            else if (focusScore >= 60) _focusScoreStatusText.Text = "⚡ Solid Productivity";
-            else if (focusScore >= 40) _focusScoreStatusText.Text = "⚠️ Frequent Distraction";
-            else _focusScoreStatusText.Text = "🛑 High Fragmentation";
+            if (focusScore >= 80) _focusScoreStatusText.Text = "Deep Focus Flow";
+            else if (focusScore >= 60) _focusScoreStatusText.Text = "Solid Productivity";
+            else if (focusScore >= 40) _focusScoreStatusText.Text = "Frequent Distraction";
+            else _focusScoreStatusText.Text = "High Fragmentation";
 
             double activeHours = Math.Max(0.1, summary.TotalActiveSeconds / 3600.0);
             double switchesPerHour = summary.WindowSwitches / activeHours;
@@ -3684,7 +4009,25 @@ namespace FocusPulse
                 _sprintCountdownText.Text = sprint.FormattedRemaining;
                 _sprintProgressBar.Value = sprint.ProgressPercent;
                 _sprintSubStatusText.Text = string.Format("{0} • Distraction Alerts: {1}", sprint.SprintLabel, sprint.DistractionWarnings);
-                _miniSprintBadgeText.Text = string.Format("🍅 {0}", sprint.FormattedRemaining);
+                _miniSprintBadgeText.Text = string.Format("{0}", sprint.FormattedRemaining);
+
+                // Motion: subtle pulse on the countdown as the sprint nears completion.
+                if (SystemParameters.ClientAreaAnimation && sprint.RemainingSeconds <= 10 && !_pomodoroPulsing && !sprint.IsPaused)
+                {
+                    _pomodoroPulsing = true;
+                    var pulse = new DoubleAnimation(1.0, 0.5, new Duration(TimeSpan.FromSeconds(0.5)))
+                    {
+                        AutoReverse = true,
+                        RepeatBehavior = RepeatBehavior.Forever
+                    };
+                    _sprintCountdownText.BeginAnimation(OpacityProperty, pulse);
+                }
+                else if (sprint.RemainingSeconds > 10 && _pomodoroPulsing)
+                {
+                    _sprintCountdownText.BeginAnimation(OpacityProperty, null);
+                    _sprintCountdownText.Opacity = 1.0;
+                    _pomodoroPulsing = false;
+                }
 
                 if (_pomodoroPlayPauseText != null)
                 {
@@ -3695,7 +4038,7 @@ namespace FocusPulse
                 {
                     if (sprint.Mode == PomodoroMode.ShortBreak)
                     {
-                        _pomodoroModeBadgeText.Text = "☕ SHORT BREAK";
+                        _pomodoroModeBadgeText.Text = "SHORT BREAK";
                         _pomodoroModeBadgeText.Foreground = _theme.AmberBadgeText;
                         _pomodoroModeBadgeBorder.Background = _theme.AmberBadgeBg;
                         _pomodoroModeBadgeBorder.BorderBrush = _theme.AmberBadgeText;
@@ -3703,7 +4046,7 @@ namespace FocusPulse
                     }
                     else if (sprint.Mode == PomodoroMode.LongBreak)
                     {
-                        _pomodoroModeBadgeText.Text = "🌿 LONG BREAK";
+                        _pomodoroModeBadgeText.Text = "LONG BREAK";
                         _pomodoroModeBadgeText.Foreground = _theme.FocusBadgeText;
                         _pomodoroModeBadgeBorder.Background = _theme.FocusBadgeBg;
                         _pomodoroModeBadgeBorder.BorderBrush = _theme.FocusBadgeBorder;
@@ -3711,7 +4054,7 @@ namespace FocusPulse
                     }
                     else
                     {
-                        _pomodoroModeBadgeText.Text = "🎯 DEEP FOCUS";
+                        _pomodoroModeBadgeText.Text = "◎ DEEP FOCUS";
                         _pomodoroModeBadgeText.Foreground = _theme.BrandAccent;
                         _pomodoroModeBadgeBorder.Background = _theme.SurfaceElevated;
                         _pomodoroModeBadgeBorder.BorderBrush = _theme.BrandAccent;
@@ -3730,7 +4073,7 @@ namespace FocusPulse
                 if (_pomodoroSkipBreakBtn != null) _pomodoroSkipBreakBtn.Visibility = Visibility.Collapsed;
                 if (_pomodoroModeBadgeText != null && _pomodoroModeBadgeBorder != null)
                 {
-                    _pomodoroModeBadgeText.Text = "🎯 READY TO FOCUS";
+                    _pomodoroModeBadgeText.Text = "◎ READY TO FOCUS";
                     _pomodoroModeBadgeText.Foreground = _theme.TextMuted;
                     _pomodoroModeBadgeBorder.Background = _theme.SurfaceElevated;
                     _pomodoroModeBadgeBorder.BorderBrush = _theme.SubtleBorder;
@@ -3742,13 +4085,13 @@ namespace FocusPulse
             {
                 if (!string.IsNullOrEmpty(sprint.LinkedTaskTitle))
                 {
-                    _pomodoroTargetTaskText.Text = string.Format("🎯 Target: {0}", sprint.LinkedTaskTitle);
+                    _pomodoroTargetTaskText.Text = string.Format("◎ Target: {0}", sprint.LinkedTaskTitle);
                     _pomodoroTargetTaskText.Foreground = _theme.BrandAccent;
                     if (_pomodoroClearTargetBtn != null) _pomodoroClearTargetBtn.Visibility = Visibility.Visible;
                 }
                 else
                 {
-                    _pomodoroTargetTaskText.Text = "🎯 No task target linked • Click 🎯 on any task below";
+                    _pomodoroTargetTaskText.Text = "◎ No task target linked • Click ◎ on any task below";
                     _pomodoroTargetTaskText.Foreground = _theme.TextMuted;
                     if (_pomodoroClearTargetBtn != null) _pomodoroClearTargetBtn.Visibility = Visibility.Collapsed;
                 }
@@ -3780,14 +4123,14 @@ namespace FocusPulse
             }
 
             double targetSeconds = _engine.DailyGoalHours * 3600.0;
-            double goalPercent = Math.Min(100.0, (summary.FocusWorkSeconds / targetSeconds) * 100.0);
+            double goalPercent = targetSeconds > 0 ? Math.Min(100.0, (summary.FocusWorkSeconds / targetSeconds) * 100.0) : 0;
             _dailyTargetProgressBar.Value = goalPercent;
             _dailyTargetSummaryText.Text = string.Format("{0:F0}% ({1} / {2}h)", goalPercent, summary.FormattedFocusTime, (int)_engine.DailyGoalHours);
 
             if (coach.IsBreakRecommended && !coach.IsDismissed)
             {
                 _coachAlertBanner.Visibility = Visibility.Visible;
-                _coachAlertMessageText.Text = string.Format("🧘 Healthy Pacing: Continuous work {0}. Time for a quick stretch!", coach.FormattedContinuousDuration);
+                _coachAlertMessageText.Text = string.Format("Healthy Pacing: Continuous work {0}. Time for a quick stretch!", coach.FormattedContinuousDuration);
             }
             else
             {
@@ -3797,7 +4140,7 @@ namespace FocusPulse
             // 4. Mini Island Labels
             _miniAppNameText.Text = win.FriendlyName;
             _miniSessionTimerText.Text = win.FormattedElapsed;
-            _miniScoreBadgeText.Text = string.Format("🏆 {0}%", focusScore);
+            _miniScoreBadgeText.Text = string.Format("◆ {0}%", focusScore);
 
             // 5. Scrollable & Filterable Applications List (fetches ALL active apps)
             string sortMode = !string.IsNullOrEmpty(_config.AppSortOrder) ? _config.AppSortOrder : "Duration";
@@ -3844,11 +4187,15 @@ namespace FocusPulse
                 }
             }
 
-            // 6. Chronological Matrix & Weekly Streak
+            // 6. Timeline & Reports
             if (_currentTabIndex == 2)
             {
                 RenderChronologicalMatrix();
                 UpdateWeeklyMetricsDisplay();
+            }
+            else if (_currentTabIndex == 3)
+            {
+                UpdateDashboardDisplay();
             }
 
             // 7. System Tray Tooltip Synchronization
@@ -3876,7 +4223,7 @@ namespace FocusPulse
 
             if (_weeklyStreakBadgeText != null)
             {
-                _weeklyStreakBadgeText.Text = string.Format("🔥 {0} DAY STREAK", streak);
+                _weeklyStreakBadgeText.Text = string.Format("◆ {0} DAY STREAK", streak);
             }
 
             for (int i = 0; i < weekly.Count; i++)
@@ -3939,6 +4286,181 @@ namespace FocusPulse
                 Grid.SetColumn(colStack, i);
                 _weeklyBarsGrid.Children.Add(colStack);
             }
+        }
+
+        private void SetDashboardDays(int days)
+        {
+            _dashboardDays = days == 30 ? 30 : 7;
+            UpdateDashboardDisplay();
+        }
+
+        private void UpdateDashboardDisplay()
+        {
+            if (_dashboardTotalText == null || _dashboardBarsGrid == null || _dashboardDaysStack == null) return;
+            DashboardSummary dash = _engine.GetDashboard(_dashboardDays, _engine.DailyGoalHours);
+            if (dash == null) return;
+
+            if (_dashboardPeriodText != null)
+            {
+                _dashboardPeriodText.Text = string.Format("{0}  •  {1:D MMM} — {2:D MMM}", dash.PeriodLabel, ParseDate(dash.PeriodStartDate), ParseDate(dash.PeriodEndDate));
+            }
+            if (_dashboardTotalText != null) _dashboardTotalText.Text = dash.FormattedTotalActive;
+            if (_dashboardFocusText != null) _dashboardFocusText.Text = dash.FormattedTotalFocus;
+            if (_dashboardScoreText != null) _dashboardScoreText.Text = dash.PeriodScore + "%";
+            if (_dashboardAvgText != null) _dashboardAvgText.Text = dash.FormattedAverageFocusPerDay;
+            if (_dashboardBestText != null)
+            {
+                string best = dash.FormattedBestDay + " (" + dash.BestDayDate + ")";
+                if (string.IsNullOrEmpty(dash.BestDayDate)) best = dash.FormattedBestDay;
+                _dashboardBestText.Text = best;
+            }
+            if (_dashboardGoalText != null)
+            {
+                int totalDays = dash.Days.Count;
+                _dashboardGoalText.Text = string.Format("{0}/{1}", dash.DaysGoalMet, totalDays);
+            }
+            if (_reportsStreakBadgeText != null)
+            {
+                int streak = _engine.GetActiveStreakDays();
+                _reportsStreakBadgeText.Text = string.Format("◆ {0} DAY STREAK", streak);
+            }
+
+            // Bars: focus hours per day (7 or 30 columns).
+            _dashboardBarsGrid.Children.Clear();
+            _dashboardBarsGrid.ColumnDefinitions.Clear();
+            double maxFocus = 0.0001;
+            foreach (DailyHistoryRecord r in dash.Days) if (r.FocusWorkSeconds > maxFocus) maxFocus = r.FocusWorkSeconds;
+            for (int i = 0; i < dash.Days.Count; i++)
+            {
+                _dashboardBarsGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
+                DailyHistoryRecord r = dash.Days[i];
+                DateTime day = ParseDate(r.Date);
+                bool isToday = r.Date == dash.PeriodEndDate;
+                StackPanel colStack = new StackPanel()
+                {
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Bottom
+                };
+                Border barContainer = new Border()
+                {
+                    Width = _dashboardDays == 30 ? 8 : 16,
+                    Height = 44,
+                    Background = _theme.SurfaceElevated,
+                    CornerRadius = new CornerRadius(3),
+                    Margin = new Thickness(0, 0, 0, 4),
+                    VerticalAlignment = VerticalAlignment.Bottom
+                };
+                double fillHeight = Math.Max(2, Math.Min(44, (r.FocusWorkSeconds / maxFocus) * 44.0));
+                Border barFill = new Border()
+                {
+                    Width = _dashboardDays == 30 ? 8 : 16,
+                    Height = fillHeight,
+                    CornerRadius = new CornerRadius(3),
+                    Background = isToday ? _theme.BrandAccent : _theme.FocusBadgeText,
+                    VerticalAlignment = VerticalAlignment.Bottom
+                };
+                barContainer.Child = barFill;
+                colStack.Children.Add(barContainer);
+
+                if (_dashboardDays == 7)
+                {
+                    TextBlock dayTb = new TextBlock()
+                    {
+                        Text = day.ToString("ddd"),
+                        FontSize = 8,
+                        FontWeight = isToday ? FontWeights.Bold : FontWeights.Normal,
+                        Foreground = isToday ? _theme.BrandAccent : _theme.TextMuted,
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    };
+                    colStack.Children.Add(dayTb);
+                    TextBlock hrsTb = new TextBlock()
+                    {
+                        Text = string.Format("{0:F1}h", r.FocusWorkSeconds / 3600.0),
+                        FontSize = 7.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = isToday ? _theme.TextPrimary : _theme.TextSecondary,
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    };
+                    colStack.Children.Add(hrsTb);
+                }
+                else
+                {
+                    TextBlock dayTb = new TextBlock()
+                    {
+                        Text = day.ToString("d"),
+                        FontSize = 6.5,
+                        Foreground = _theme.TextMuted,
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    };
+                    colStack.Children.Add(dayTb);
+                }
+                Grid.SetColumn(colStack, i);
+                _dashboardBarsGrid.Children.Add(colStack);
+            }
+
+            // Day by day breakdown (newest first).
+            _dashboardDaysStack.Children.Clear();
+            for (int i = dash.Days.Count - 1; i >= 0; i--)
+            {
+                DailyHistoryRecord r = dash.Days[i];
+                DateTime day = ParseDate(r.Date);
+                bool isToday = r.Date == dash.PeriodEndDate;
+                Border row = new Border()
+                {
+                    Background = isToday ? _theme.SurfaceElevated : Brushes.Transparent,
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(8, 4, 8, 4),
+                    Margin = new Thickness(0, 0, 0, 3)
+                };
+                Grid rowGrid = new Grid();
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(90) });
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = new GridLength(1, GridUnitType.Star) });
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition() { Width = GridLength.Auto });
+
+                TextBlock dateTb = new TextBlock()
+                {
+                    Text = day.ToString("ddd, d MMM"),
+                    FontSize = 9.5,
+                    FontWeight = isToday ? FontWeights.Bold : FontWeights.SemiBold,
+                    Foreground = _theme.TextPrimary,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(dateTb, 0);
+                rowGrid.Children.Add(dateTb);
+
+                TextBlock detailTb = new TextBlock()
+                {
+                    Text = string.Format("Active {0} • Focus {1} • {2:F0}%", r.FormattedActive, r.FormattedFocus, r.FocusRatio),
+                    FontSize = 9,
+                    Foreground = _theme.TextSecondary,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                };
+                Grid.SetColumn(detailTb, 1);
+                rowGrid.Children.Add(detailTb);
+
+                TextBlock scoreTb = new TextBlock()
+                {
+                    Text = r.CalculateScore() + "%",
+                    FontSize = 10,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = FocusPulseStyles.ScoreToBrush(r.CalculateScore(), _theme),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(scoreTb, 2);
+                rowGrid.Children.Add(scoreTb);
+
+                row.Child = rowGrid;
+                _dashboardDaysStack.Children.Add(row);
+            }
+        }
+
+        private static DateTime ParseDate(string dateKey)
+        {
+            DateTime parsed;
+            if (!string.IsNullOrEmpty(dateKey) && DateTime.TryParseExact(dateKey, "yyyy-MM-dd", null, System.Globalization.DateTimeStyles.None, out parsed))
+                return parsed;
+            return DateTime.Today;
         }
 
         private void RenderChronologicalMatrix()
@@ -4288,41 +4810,40 @@ namespace FocusPulse
 
         private void InitializeTrayMenu()
         {
-            Forms.ContextMenu menu = new Forms.ContextMenu();
+            Forms.ContextMenuStrip menu = new Forms.ContextMenuStrip();
 
-            menu.MenuItems.Add("Show FocusPulse Dashboard", delegate
+            menu.Items.Add("Show FocusPulse Dashboard", null, delegate
             {
                 this.Show();
                 this.WindowState = WindowState.Normal;
                 this.Activate();
             });
 
-            menu.MenuItems.Add("Toggle Dynamic Island HUD (Ctrl+M)", delegate
+            menu.Items.Add("Toggle Dynamic Island HUD (Ctrl+M)", null, delegate
             {
                 ToggleDisplayMode();
                 this.Show();
                 this.Activate();
             });
 
-            Forms.MenuItem pinItem = new Forms.MenuItem("Always on Top");
+            Forms.ToolStripMenuItem pinItem = new Forms.ToolStripMenuItem("Always on Top");
             pinItem.Checked = this.Topmost;
             pinItem.Click += delegate
             {
                 ToggleAlwaysOnTop();
                 pinItem.Checked = this.Topmost;
             };
-            menu.MenuItems.Add(pinItem);
+            menu.Items.Add(pinItem);
+            menu.Items.Add(new Forms.ToolStripSeparator());
 
-            menu.MenuItems.Add("-");
-
-            menu.MenuItems.Add("Start 25m Focus Sprint", delegate
+            menu.Items.Add("Start 25m Focus Sprint", null, delegate
             {
                 _engine.StartFlowSprint(25, "25m Focus Sprint");
                 this.Show();
                 NavigateToTab(1);
             });
 
-            menu.MenuItems.Add("Pause / Resume Tracking", delegate
+            menu.Items.Add("Pause / Resume Tracking", null, delegate
             {
                 _engine.IsPaused = !_engine.IsPaused;
                 if (_pauseIconText != null)
@@ -4331,14 +4852,25 @@ namespace FocusPulse
                 }
             });
 
-            menu.MenuItems.Add("-");
+            Forms.ToolStripMenuItem privacyItem = new Forms.ToolStripMenuItem("Privacy Shield (mask window titles)");
+            privacyItem.Checked = _engine.IsPrivacyShield;
+            privacyItem.Click += delegate
+            {
+                _engine.IsPrivacyShield = !_engine.IsPrivacyShield;
+                _config.IsPrivacyShieldActive = _engine.IsPrivacyShield;
+                privacyItem.Checked = _engine.IsPrivacyShield;
+                SaveConfiguration();
+                UpdateDisplay();
+            };
+            menu.Items.Add(privacyItem);
+            menu.Items.Add(new Forms.ToolStripSeparator());
 
-            menu.MenuItems.Add("Exit FocusPulse", delegate
+            menu.Items.Add("Exit FocusPulse", null, delegate
             {
                 this.Close();
             });
 
-            _notifyIcon.ContextMenu = menu;
+            _notifyIcon.ContextMenuStrip = menu;
             _notifyIcon.DoubleClick += delegate
             {
                 this.Show();
@@ -4361,8 +4893,20 @@ namespace FocusPulse
                         if (_config.Width < 340 || _config.Height < 520)
                         {
                             _config.Width = 400;
-                            _config.Height = 740;
+                            _config.Height = 560;
                         }
+                        // Sanitize corrupted / hand-edited values so arithmetic never divides by zero.
+                        if (_config.IdleTimeoutSeconds <= 0) _config.IdleTimeoutSeconds = 180;
+                        if (_config.DailyGoalHours <= 0) _config.DailyGoalHours = 4.0;
+                        if (_config.BreakReminderMinutes <= 0) _config.BreakReminderMinutes = 50;
+                        if (_config.PomodoroWorkMinutes <= 0) _config.PomodoroWorkMinutes = 25;
+                        if (_config.PomodoroBreakMinutes <= 0) _config.PomodoroBreakMinutes = 5;
+                        if (_config.PomodoroLongBreakMinutes <= 0) _config.PomodoroLongBreakMinutes = 15;
+                        if (_config.Opacity < 0.4 || _config.Opacity > 1.0) _config.Opacity = 0.95;
+                        if (string.IsNullOrEmpty(_config.ActiveProjectWorkspace)) _config.ActiveProjectWorkspace = "Development";
+                        if (string.IsNullOrEmpty(_config.AppSortOrder)) _config.AppSortOrder = "Duration";
+                        if (string.IsNullOrEmpty(_config.AppCategoryFilter)) _config.AppCategoryFilter = "All";
+                        if (_config.Tasks == null) _config.Tasks = new List<FocusTaskItem>();
                         return;
                     }
                 }

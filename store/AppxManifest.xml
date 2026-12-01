@@ -7,9 +7,15 @@
 
   <Identity
     Name="FocusPulse.Desktop"
-    Publisher="CN=YOUR-PUBLISHER-ID-HERE"
-    Version="1.0.0.0"
+    Publisher="CN=FocusPulse Studio"
+    Version="2.0.0.0"
     ProcessorArchitecture="x64" />
+  <!--
+    NOTE: Replace Publisher CN above with the exact Subject CN from your Microsoft
+    Partner Center code-signing certificate before Store submission. A placeholder
+    publisher fails Store certification. x64 package shown; submit per-architecture
+    packages (x86/x64/ARM64) to cover all build targets.
+  -->
 
   <Properties>
     <DisplayName>FocusPulse</DisplayName>
